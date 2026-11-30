@@ -1,7 +1,9 @@
 """Experimental nonblocking Unix socket adapter; no async DNS yet."""
+import os
 import socket as _socket
 from socket import AF_INET, AF_INET6, AF_UNIX, SOCK_STREAM, SOCK_DGRAM, SOL_SOCKET, SO_ERROR
 from . import lowlevel
+from ._runtime import Cancelled
 
 
 class SocketType:
@@ -67,6 +69,39 @@ class SocketType:
 
     async def send(self, data, flags=0):
         return await self._call(self._sock.send, True, data, flags)
+
+    async def connect(self, address):
+        """Connect to a numeric IPv4 or IPv6 address with an integer port."""
+        try:
+            await lowlevel.checkpoint_if_cancelled()
+            try:
+                family = self._sock.family
+                if family not in (AF_INET, AF_INET6):
+                    raise NotImplementedError("connect supports IPv4 and IPv6")
+                if not isinstance(address, tuple) or len(address) < 2:
+                    raise TypeError("expected an address tuple")
+                host, port = address[:2]
+                if isinstance(host, bytes):
+                    host = host.decode("ascii")
+                if not isinstance(port, int):
+                    raise TypeError("connect requires an integer port")
+                # Validate before handing the address to CPython, which may
+                # otherwise perform blocking name resolution on this thread.
+                _socket.inet_pton(family, host)
+                self._sock.connect((host, *address[1:]))
+            except BlockingIOError:
+                await lowlevel.wait_writable(self)
+                error = self._sock.getsockopt(SOL_SOCKET, SO_ERROR)
+                if error:
+                    raise OSError(error, os.strerror(error))
+            except Exception:
+                await lowlevel.cancel_shielded_checkpoint()
+                raise
+            else:
+                await lowlevel.cancel_shielded_checkpoint()
+        except Cancelled:
+            self.close()
+            raise
 
     async def accept(self):
         sock, addr = await self._call(self._sock.accept, False)
