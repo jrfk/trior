@@ -36,3 +36,6 @@ __all__ = [
 from . import lowlevel, socket
 from .lowlevel import BusyResourceError
 __all__ += ["BusyResourceError", "lowlevel", "socket"]
+
+from ._stream import SocketStream
+__all__.append("SocketStream")
