@@ -25,13 +25,15 @@ tracks compatibility gaps and the cases covered by regression tests.
 Nursery methods accept the `name` argument. Task name tracking and startup
 into a non-ancestor nursery are still pending.
 
+Socket objects support `await sock.connect((numeric_ip, port))` for IPv4 and IPv6. Use an integer port and a numeric scope ID in the IPv6 tuple for scoped addresses. Cancellation closes the connecting socket.
+
 ## Planned APIs
 
 These entries use Trio API names to describe the target scope.
 
 | Stage | Target scope |
 |---|---|
-| [21 · TCP streams](ROADMAP.md#stage-21--tcp-streams) | Nonblocking `SocketType.connect`, `SocketStream`, `SocketListener`, `open_tcp_stream` and `open_tcp_listeners`, starting with numeric IP addresses. Stream operations include `send_all`, `receive_some`, `send_eof` and `aclose`. |
+| [21 · TCP streams](ROADMAP.md#stage-21--tcp-streams) | `SocketStream`, `SocketListener`, `open_tcp_stream` and `open_tcp_listeners`, starting with numeric IP addresses. Stream operations include `send_all`, `receive_some`, `send_eof` and `aclose`. |
 | [22 · DNS and connection fallback](ROADMAP.md#follow-up-details) | Async address resolution (`trio.socket.getaddrinfo` and `getnameinfo`) and Happy Eyeballs for hostname-based connections |
 | [25 · Thread bridge](ROADMAP.md#follow-up-details) | Thread interoperability under `trio.to_thread` and `trio.from_thread` |
 
