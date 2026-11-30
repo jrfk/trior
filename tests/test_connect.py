@@ -1,4 +1,6 @@
+import errno
 import socket
+import sys
 
 import pytest
 import trio
@@ -28,6 +30,7 @@ def test_loopback(api, family, host):
     api.run(main)
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS runners may silently drop refused connections")
 @pytest.mark.parametrize("api", [trio, trior])
 def test_refused(api):
     async def main():
@@ -91,5 +94,27 @@ def test_cancel_during_connect_wait(monkeypatch):
                 nursery.start_soon(connect)
                 await entered_wait.wait()
                 scope.cancel()
+
+    trior.run(main)
+
+
+def test_connect_reports_pending_socket_error(monkeypatch):
+    class RefusedSocket(socket.socket):
+        def connect(self, address):
+            raise BlockingIOError(errno.EINPROGRESS, "connection in progress")
+
+        def getsockopt(self, level, option):
+            assert (level, option) == (socket.SOL_SOCKET, socket.SO_ERROR)
+            return errno.ECONNREFUSED
+
+    async def main():
+        async def wait_writable(sock):
+            assert sock is client
+
+        monkeypatch.setattr(trior.lowlevel, "wait_writable", wait_writable)
+        with trior.socket.from_stdlib_socket(RefusedSocket()) as client:
+            with pytest.raises(ConnectionRefusedError) as raised:
+                await client.connect(("127.0.0.1", 1))
+            assert raised.value.errno == errno.ECONNREFUSED
 
     trior.run(main)
