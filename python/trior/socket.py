@@ -9,6 +9,7 @@ from ._runtime import Cancelled
 class SocketType:
     def __init__(self, sock):
         self._sock = sock
+        self._did_shutdown_write = False
         sock.setblocking(False)
 
     def fileno(self):
@@ -41,7 +42,9 @@ class SocketType:
         return self._sock.setsockopt(*args)
 
     def shutdown(self, how):
-        return self._sock.shutdown(how)
+        self._sock.shutdown(how)
+        if how in (_socket.SHUT_WR, _socket.SHUT_RDWR):
+            self._did_shutdown_write = True
 
     async def _call(self, method, writable, *args):
         await lowlevel.checkpoint_if_cancelled()
