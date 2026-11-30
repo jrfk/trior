@@ -26,7 +26,6 @@ class SocketStream:
             raise ValueError("expected a stream socket")
         self.socket = socket
         self._sending = False
-        self._eof = False
         with suppress(OSError):
             socket.setsockopt(stdlib.IPPROTO_TCP, stdlib.TCP_NODELAY, 1)
 
@@ -43,7 +42,7 @@ class SocketStream:
 
     async def send_all(self, data):
         with self._send_operation(), memoryview(data).cast("B") as view:
-            if self._eof or self.socket.fileno() < 0:
+            if self.socket._did_shutdown_write or self.socket.fileno() < 0:
                 raise ClosedResourceError("send side is closed")
             if not view:
                 await lowlevel.checkpoint()
@@ -71,9 +70,8 @@ class SocketStream:
     async def send_eof(self):
         with self._send_operation():
             await lowlevel.checkpoint()
-            if not self._eof:
+            if not self.socket._did_shutdown_write:
                 self.socket.shutdown(stdlib.SHUT_WR)
-                self._eof = True
 
     async def aclose(self):
         self.socket.close()

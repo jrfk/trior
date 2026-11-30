@@ -24,8 +24,8 @@ def test_half_close_and_backpressure(api):
                 while chunk := await receiver.receive_some(4096):
                     received.extend(chunk)
                 assert received == payload
-            await receiver.send_all(b"ack")
-            assert await sender.receive_some() == b"ack"
+            await receiver.send_all(b"x")
+            assert await sender.receive_some() == b"x"
             with pytest.raises(api.ClosedResourceError):
                 await sender.send_all(b"x")
         assert a.fileno() == b.fileno() == -1
@@ -51,5 +51,20 @@ def test_cancelled_writer_releases_send_side(api):
             await stream.send_all(b"")
             with pytest.raises(ValueError):
                 await stream.receive_some(0)
+
+    api.run(main)
+
+
+@pytest.mark.parametrize("api", [trio, trior])
+@pytest.mark.parametrize("how", [socket.SHUT_WR, socket.SHUT_RDWR])
+def test_stream_observes_socket_shutdown(api, how):
+    async def main():
+        a, b = api.socket.socketpair()
+        with b:
+            async with api.SocketStream(a) as stream:
+                stream.socket.shutdown(how)
+                for payload in (b"", b"x"):
+                    with pytest.raises(api.ClosedResourceError):
+                        await stream.send_all(payload)
 
     api.run(main)
