@@ -40,5 +40,5 @@ __all__ += ["BusyResourceError", "lowlevel", "socket"]
 from ._stream import SocketListener, SocketStream
 __all__ += ["SocketListener", "SocketStream"]
 
-from ._tcp import open_tcp_listeners
-__all__.append("open_tcp_listeners")
+from ._tcp import open_tcp_listeners, open_tcp_stream
+__all__ += ["open_tcp_listeners", "open_tcp_stream"]
