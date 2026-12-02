@@ -31,13 +31,14 @@ Socket objects support `await sock.connect((numeric_ip, port))` for IPv4 and IPv
 
 `await open_tcp_listeners(port, *, host=None, backlog=None)` returns listening sockets wrapped in `SocketListener` objects. It accepts numeric IPv4/IPv6 addresses (text or bytes); omitting the host binds wildcard addresses. With port 0, read each assigned port from `listener.socket.getsockname()`. Hostname resolution is planned for Stage 22.
 
+`await open_tcp_stream(host, port, *, happy_eyeballs_delay=0.25, local_address=None)` returns a connected `SocketStream`. Supply a numeric IPv4 or IPv6 destination (str or bytes), an integer port, and optionally a numeric source IP. With one numeric target the delay has no effect. DNS and multi-address fallback are Stage 22.
+
 ## Planned APIs
 
 These entries use Trio API names to describe the target scope.
 
 | Stage | Target scope |
 |---|---|
-| [21 · TCP streams](ROADMAP.md#stage-21--tcp-streams) | `open_tcp_stream`, starting with numeric IP addresses. |
 | [22 · DNS and connection fallback](ROADMAP.md#follow-up-details) | Async address resolution (`trio.socket.getaddrinfo` and `getnameinfo`) and Happy Eyeballs for hostname-based connections |
 | [25 · Thread bridge](ROADMAP.md#follow-up-details) | Thread interoperability under `trio.to_thread` and `trio.from_thread` |
 

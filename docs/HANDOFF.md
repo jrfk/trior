@@ -88,7 +88,7 @@ CPython 3.15 and free-threaded Python remain unverified.
 | kqueue | macOS ARM64 runtime tested |
 | Numeric TCP connect, SocketStream, SocketListener | Implemented for connected streams and preconfigured listening sockets |
 | open_tcp_listeners | Numeric IP and wildcard hosts |
-| open_tcp_stream | Planned |
+| open_tcp_stream | Numeric destination and optional numeric source IP |
 | DNS, thread bridges, guest mode, instrumentation | Not implemented |
 | AnyIO, full upstream suite, production cleanup | Not verified |
 
@@ -163,7 +163,7 @@ PYO3_CROSS=1 PYO3_CROSS_PYTHON_VERSION=3.12 cargo check --locked --target aarch6
 
 ## Where to resume
 
-Stage 21 is the next task, not already implemented. See ROADMAP.md for
+Stage 21 numeric TCP APIs are implemented. See ROADMAP.md for remaining performance
 acceptance criteria. Keep new code in the independent Trior runtime and verify
 equivalent completed work in comparisons. The fixed-rate workload provides a
 partial Stage 29 baseline. See [benchmark results](steady-state-results.md).

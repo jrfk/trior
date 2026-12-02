@@ -1,11 +1,11 @@
 """High-level TCP helpers for numeric addresses."""
 import errno
 import socket
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 
 from . import lowlevel
 from . import socket as tsocket
-from ._stream import SocketListener
+from ._stream import SocketListener, SocketStream
 
 
 async def open_tcp_listeners(port, *, host=None, backlog=None):
@@ -45,3 +45,41 @@ async def open_tcp_listeners(port, *, host=None, backlog=None):
             )
         cleanup.pop_all()
     return listeners
+
+
+async def open_tcp_stream(host, port, *, happy_eyeballs_delay=0.25, local_address=None):
+    """Connect to a numeric TCP endpoint, optionally binding a numeric source IP.
+
+    A numeric address has a single target, so no fallback delay is needed.
+    """
+    if not isinstance(host, (str, bytes)):
+        raise ValueError("host must be str or bytes")
+    if not isinstance(port, int):
+        raise TypeError("port must be an int")
+
+    await lowlevel.checkpoint()
+    flags = socket.AI_NUMERICHOST | socket.AI_NUMERICSERV
+    family, kind, proto, _, target = socket.getaddrinfo(
+        host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP, flags=flags,
+    )[0]
+    with ExitStack() as cleanup:
+        try:
+            sock = tsocket.socket(family, kind, proto)
+            cleanup.callback(sock.close)
+            if local_address is not None:
+                source = socket.getaddrinfo(
+                    local_address, 0, family, kind, proto, flags,
+                )[0][4]
+                with suppress(AttributeError, OSError):
+                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_BIND_ADDRESS_NO_PORT, 1)
+                sock.bind(source)
+            await sock.connect(target)
+        except OSError as exc:
+            ip = host.decode("ascii") if isinstance(host, bytes) else host
+            endpoint = f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+            message = f"all attempts to connect to {endpoint} failed"
+            raise OSError(message) from ExceptionGroup(message, [exc])
+        await lowlevel.checkpoint_if_cancelled()
+        stream = SocketStream(sock)
+        cleanup.pop_all()
+        return stream
