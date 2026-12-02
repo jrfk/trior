@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "trior"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Experimental Rust-powered structured concurrency runtime for Python"
 license = "MIT"
 license-files = ["LICENSE", "LICENSE.Trio"]
