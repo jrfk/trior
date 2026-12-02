@@ -87,7 +87,8 @@ CPython 3.15 and free-threaded Python remain unverified.
 | epoll/poll | Linux tested |
 | kqueue | macOS ARM64 runtime tested |
 | Numeric TCP connect, SocketStream, SocketListener | Implemented for connected streams and preconfigured listening sockets |
-| open_tcp_stream, open_tcp_listeners | Planned |
+| open_tcp_listeners | Numeric IP and wildcard hosts |
+| open_tcp_stream | Planned |
 | DNS, thread bridges, guest mode, instrumentation | Not implemented |
 | AnyIO, full upstream suite, production cleanup | Not verified |
 
