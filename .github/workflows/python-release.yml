@@ -62,6 +62,32 @@ jobs:
         run: .venv/bin/maturin sdist --out dist
       - name: Check distribution metadata
         run: uvx twine check --strict dist/*
+      - name: Verify distribution versions against Cargo
+        run: |
+          python - <<'PYTHON'
+          from email.parser import BytesHeaderParser
+          from pathlib import Path
+          import tarfile
+          import tomllib
+          import zipfile
+
+          expected = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+          for path in sorted(Path("dist").iterdir()):
+              if path.suffix == ".whl":
+                  with zipfile.ZipFile(path) as archive:
+                      name, = (n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+                      metadata = archive.read(name)
+              elif path.name.endswith(".tar.gz"):
+                  with tarfile.open(path) as archive:
+                      name, = (n for n in archive.getnames() if n.count("/") == 1 and n.endswith("/PKG-INFO"))
+                      metadata = archive.extractfile(name).read()
+              else:
+                  raise SystemExit(f"Unexpected distribution: {path}")
+              version = BytesHeaderParser().parsebytes(metadata)["Version"]
+              if version != expected:
+                  raise SystemExit(f"{path}: expected {expected}, got {version}")
+              print(f"{path.name}: {version}")
+          PYTHON
       - uses: actions/upload-artifact@v4
         with:
           name: python-dist-${{ matrix.platform }}
@@ -91,7 +117,8 @@ jobs:
           if not Path("LICENSE").is_file() or not project.get("license"):
               raise SystemExit("Select and declare Trior's license before publishing.")
           if os.environ["GITHUB_REF_TYPE"] == "tag":
-              expected = "v" + project["version"]
+              cargo = tomllib.loads(Path("Cargo.toml").read_text())
+              expected = "v" + cargo["package"]["version"]
               if os.environ["GITHUB_REF_NAME"] != expected:
                   raise SystemExit(f"Expected release tag {expected}")
           PY

@@ -36,6 +36,10 @@ uses OIDC and requires no API token secret.
 
 ## Build, rehearse, publish
 
+For each new release, update `package.version` in `Cargo.toml`, run
+`cargo metadata --format-version 1` to refresh `Cargo.lock`, and commit both.
+Maturin takes the Python distribution version from Cargo.
+
 1. Review the distribution artifacts from a pull request or a build on
    `main`. You can also start **Python distributions** manually with
    **Publish to TestPyPI** unchecked to build and verify artifacts.
@@ -45,13 +49,13 @@ uses OIDC and requires no API token secret.
    Install the candidate into an empty Python 3.12 environment:
 
    ```sh
-   python -m pip install --index-url https://test.pypi.org/simple/ --only-binary=:all: --no-deps 'trior==0.1.0'
+   python -m pip install --index-url https://test.pypi.org/simple/ --only-binary=:all: --no-deps 'trior==0.2.0'
    python -c 'import trior; trior.run(trior.sleep, 0)'
    ```
 
-3. When ready to release, push an explicit tag such as `v0.1.0` for the
+3. When ready to release, push an explicit tag such as `v0.2.0` for the
    intended commit on `main`. The workflow checks that the tag matches the
-   version in `pyproject.toml`, builds and verifies the artifacts, then
+   version in `Cargo.toml`, builds and verifies the artifacts, then
    publishes to PyPI with the production environment.
 
 The usual CI and the separately triggered steady-state benchmark have
