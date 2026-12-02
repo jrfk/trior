@@ -21,6 +21,7 @@ tracks compatibility gaps and the cases covered by regression tests.
 | Checkpoints and descriptor readiness | `trior.checkpoint`; under `trior.lowlevel`, `checkpoint`, `checkpoint_if_cancelled`, `cancel_shielded_checkpoint`, `wait_readable`, `wait_writable` and `notify_closing` |
 | Socket facade | Under `trior.socket`, `socket`, `socketpair`, `from_stdlib_socket` and `SocketType`. Async operations include `recv`, `recv_into`, `send` and `accept`. Synchronous operations include `bind`, `listen`, `getsockname`, `setsockopt`, `shutdown`, `fileno`, `close` and context managers. |
 | Connected streams | Wrap a connected stream socket with `SocketStream(sock)`. Supports `send_all`, `receive_some`, `wait_send_all_might_not_block`, `send_eof`, `aclose` and async context management. |
+| Listening streams | `SocketListener(sock)` owns a listening stream socket. `accept()` returns a `SocketStream`; `aclose()` closes the listener. Supports async context management. |
 | Resource and channel exceptions | `BusyResourceError`, `ClosedResourceError`, `BrokenResourceError`, `WouldBlock`, `EndOfChannel` |
 
 Nursery methods accept the `name` argument. Task name tracking and startup
@@ -34,7 +35,7 @@ These entries use Trio API names to describe the target scope.
 
 | Stage | Target scope |
 |---|---|
-| [21 · TCP streams](ROADMAP.md#stage-21--tcp-streams) | `SocketListener`, `open_tcp_stream` and `open_tcp_listeners`, starting with numeric IP addresses. |
+| [21 · TCP streams](ROADMAP.md#stage-21--tcp-streams) | `open_tcp_stream` and `open_tcp_listeners`, starting with numeric IP addresses. |
 | [22 · DNS and connection fallback](ROADMAP.md#follow-up-details) | Async address resolution (`trio.socket.getaddrinfo` and `getnameinfo`) and Happy Eyeballs for hostname-based connections |
 | [25 · Thread bridge](ROADMAP.md#follow-up-details) | Thread interoperability under `trio.to_thread` and `trio.from_thread` |
 

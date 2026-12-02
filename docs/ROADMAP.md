@@ -12,7 +12,7 @@ benchmark results and owner direction.
 | 20 | epoll/kqueue and sparse/dense measurements | Reactor regression tests pass on Linux and macOS ARM64 |
 | 20.5 | OSS-oriented repository structure and package separation | Complete |
 | 20.6 | Nursery.start / TaskStatus | Implemented and Linux-tested |
-| 21 | TCP connect, SocketStream, listeners | Next |
+| 21 | TCP connect, SocketStream, listeners | Numeric connect, SocketStream and SocketListener implemented; TCP open helpers pending |
 | 22 | Async DNS and Happy Eyeballs | Planned |
 | 23 | Dense I/O optimization and registration reuse | Planned |
 | 24 | Detailed cancellation / exception / cleanup parity | Planned |

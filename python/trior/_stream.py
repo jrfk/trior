@@ -82,3 +82,56 @@ class SocketStream:
 
     async def __aexit__(self, *exc):
         await self.aclose()
+
+
+# A failed incoming connection can surface as an error on the listening socket.
+_RETRY_ACCEPT = {
+    getattr(errno, name)
+    for name in (
+        "EPERM", "ECONNABORTED", "EPROTO", "ENETDOWN", "ENOPROTOOPT",
+        "EHOSTDOWN", "ENONET", "EHOSTUNREACH", "EOPNOTSUPP", "ENETUNREACH",
+        "ENOSR", "ESOCKTNOSUPPORT", "EPROTONOSUPPORT", "ETIMEDOUT", "ECONNRESET",
+    )
+    if hasattr(errno, name)
+}
+
+
+class SocketListener:
+    """Own a listening stream socket and accept connections as SocketStreams."""
+
+    def __init__(self, socket):
+        if not isinstance(socket, SocketType):
+            raise TypeError("expected a Trior socket")
+        if socket._sock.type != stdlib.SOCK_STREAM:
+            raise ValueError("expected a stream socket")
+        # Some platforms cannot report SO_ACCEPTCONN.
+        with suppress(OSError):
+            if not socket._sock.getsockopt(stdlib.SOL_SOCKET, stdlib.SO_ACCEPTCONN):
+                raise ValueError("socket must be listening")
+        self.socket = socket
+
+    async def accept(self):
+        while True:
+            try:
+                client, _ = await self.socket.accept()
+            except OSError as exc:
+                if exc.errno in (errno.EBADF, errno.ENOTSOCK):
+                    raise ClosedResourceError("listener is closed") from exc
+                if exc.errno not in _RETRY_ACCEPT:
+                    raise
+            else:
+                try:
+                    return SocketStream(client)
+                except BaseException:
+                    client.close()
+                    raise
+
+    async def aclose(self):
+        self.socket.close()
+        await lowlevel.checkpoint()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.aclose()

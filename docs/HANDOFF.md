@@ -86,7 +86,8 @@ CPython 3.15 and free-threaded Python remain unverified.
 | recv, recv_into, send, accept | Implemented partial facade |
 | epoll/poll | Linux tested |
 | kqueue | macOS ARM64 runtime tested |
-| TCP connect, SocketStream, SocketListener, open_tcp_stream | Not implemented |
+| Numeric TCP connect, SocketStream, SocketListener | Implemented for connected streams and preconfigured listening sockets |
+| open_tcp_stream, open_tcp_listeners | Planned |
 | DNS, thread bridges, guest mode, instrumentation | Not implemented |
 | AnyIO, full upstream suite, production cleanup | Not verified |
 
