@@ -19,12 +19,11 @@ def test_loopback(api, family, host):
                     pytest.skip("IPv6 loopback unavailable")
                 raise
             listener.listen()
-            listener.setblocking(False)
-            with api.socket.socket(family) as client:
+            with api.socket.from_stdlib_socket(listener) as server, api.socket.socket(family) as client:
                 await client.connect(listener.getsockname())
-                peer, _ = listener.accept()
+                peer, _ = await server.accept()
                 with peer:
-                    peer.sendall(b"x")
+                    assert await peer.send(b"x") == 1
                     assert await client.recv(1) == b"x"
 
     api.run(main)
