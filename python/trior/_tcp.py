@@ -5,6 +5,7 @@ from contextlib import ExitStack, suppress
 
 from . import lowlevel
 from . import socket as tsocket
+from ._runtime import CancelScope, Event, current_time, open_nursery
 from ._stream import SocketListener, SocketStream
 
 
@@ -47,8 +48,67 @@ async def open_tcp_listeners(port, *, host=None, backlog=None):
     return listeners
 
 
+async def _connect_target(target, local_address):
+    family, kind, proto, _, address = target
+    sock = tsocket.socket(family, kind, proto)
+    try:
+        if local_address is not None:
+            source = socket.getaddrinfo(
+                local_address, 0, family, kind, proto,
+                socket.AI_NUMERICHOST | socket.AI_NUMERICSERV,
+            )[0][4]
+            with suppress(AttributeError, OSError):
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_BIND_ADDRESS_NO_PORT, 1)
+            sock.bind(source)
+        await sock.connect(address)
+        await lowlevel.checkpoint_if_cancelled()
+        return SocketStream(sock)
+    except BaseException:
+        sock.close()
+        raise
+
+
+async def _race_targets(targets, local_address, delay, errors):
+    # Move the first alternative address family into second place (RFC 6555).
+    for index, target in enumerate(targets[1:], 1):
+        if target[0] != targets[0][0]:
+            targets.insert(1, targets.pop(index))
+            break
+
+    winner = None
+
+    async def attempt(target, failed):
+        nonlocal winner
+        try:
+            stream = await _connect_target(target, local_address)
+        except OSError as exc:
+            errors.append(exc)
+            failed.set()
+        else:
+            if winner is None:
+                winner = stream
+                nursery.cancel_scope.cancel()
+            else:
+                stream.socket.close()
+
+    try:
+        async with open_nursery() as nursery:
+            for index, target in enumerate(targets):
+                failed = Event()
+                nursery.start_soon(attempt, target, failed)
+                if index + 1 < len(targets):
+                    with CancelScope(deadline=current_time() + delay):
+                        await failed.wait()
+        await lowlevel.checkpoint_if_cancelled()
+        return winner
+    except BaseException:
+        if winner is not None:
+            winner.socket.close()
+        raise
+
+
 async def open_tcp_stream(host, port, *, happy_eyeballs_delay=0.25, local_address=None):
-    """Connect to a hostname or IP, trying resolved addresses in order."""
+    """Connect to a hostname or IP, staggering attempts across resolved addresses."""
     if not isinstance(host, (str, bytes)):
         raise ValueError("host must be str or bytes")
     if not isinstance(port, int):
@@ -61,26 +121,15 @@ async def open_tcp_stream(host, port, *, happy_eyeballs_delay=0.25, local_addres
         raise OSError(f"no results found for {host!r}")
 
     errors = []
-    for family, kind, proto, _, target in targets:
-        with ExitStack() as cleanup:
-            try:
-                sock = tsocket.socket(family, kind, proto)
-                cleanup.callback(sock.close)
-                if local_address is not None:
-                    source = socket.getaddrinfo(
-                        local_address, 0, family, kind, proto,
-                        socket.AI_NUMERICHOST | socket.AI_NUMERICSERV,
-                    )[0][4]
-                    with suppress(AttributeError, OSError):
-                        sock.setsockopt(socket.IPPROTO_IP, socket.IP_BIND_ADDRESS_NO_PORT, 1)
-                    sock.bind(source)
-                await sock.connect(target)
-            except OSError as exc:
-                errors.append(exc)
-                continue
-            await lowlevel.checkpoint_if_cancelled()
-            stream = SocketStream(sock)
-            cleanup.pop_all()
+    if len(targets) == 1:
+        try:
+            return await _connect_target(targets[0], local_address)
+        except OSError as exc:
+            errors.append(exc)
+    else:
+        delay = 0.25 if happy_eyeballs_delay is None else happy_eyeballs_delay
+        stream = await _race_targets(list(targets), local_address, delay, errors)
+        if stream is not None:
             return stream
 
     name = host.decode("ascii", "backslashreplace") if isinstance(host, bytes) else host
