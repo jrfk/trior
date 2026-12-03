@@ -32,7 +32,7 @@ Socket objects support `await sock.connect((numeric_ip, port))` for IPv4 and IPv
 
 `await open_tcp_listeners(port, *, host=None, backlog=None)` returns listening sockets wrapped in `SocketListener` objects. It accepts numeric IPv4/IPv6 addresses (text or bytes); omitting the host binds wildcard addresses. With port 0, read each assigned port from `listener.socket.getsockname()`. Hostname resolution is planned for Stage 22.
 
-`await open_tcp_stream(host, port, *, happy_eyeballs_delay=0.25, local_address=None)` returns a connected `SocketStream`. Supply a numeric IPv4 or IPv6 destination (str or bytes), an integer port, and optionally a numeric source IP. With one numeric target the delay has no effect. DNS and multi-address fallback are Stage 22.
+`await open_tcp_stream(host, port, *, happy_eyeballs_delay=0.25, local_address=None)` returns a connected `SocketStream`. Supply a hostname or numeric IP (str or bytes), an integer port, and optionally a numeric source IP. The client tries resolved addresses in order until one connects. A slow attempt delays later candidates. Overlapping attempts controlled by `happy_eyeballs_delay` are pending.
 
 ## Planned APIs
 
@@ -40,7 +40,7 @@ These entries use Trio API names to describe the target scope.
 
 | Stage | Target scope |
 |---|---|
-| [22 · DNS and connection fallback](ROADMAP.md#follow-up-details) | TCP helper integration and Happy Eyeballs for hostname-based connections |
+| [22 · DNS and connection fallback](ROADMAP.md#follow-up-details) | Hostname-based listeners and Happy Eyeballs for hostname-based connections |
 | [25 · Thread bridge](ROADMAP.md#follow-up-details) | Thread interoperability under `trio.to_thread` and `trio.from_thread` |
 
 Guest mode (`trio.lowlevel.start_guest_run`) and instrumentation

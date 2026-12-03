@@ -88,8 +88,8 @@ CPython 3.15 and free-threaded Python remain unverified.
 | kqueue | macOS ARM64 runtime tested |
 | Numeric TCP connect, SocketStream, SocketListener | Implemented for connected streams and preconfigured listening sockets |
 | open_tcp_listeners | Numeric IP and wildcard hosts |
-| open_tcp_stream | Numeric destination and optional numeric source IP |
-| Custom DNS resolvers, hostname-based TCP helpers, thread bridges, guest mode, instrumentation | Not implemented |
+| open_tcp_stream | Hostname or numeric destination, sequential fallback, optional numeric source IP |
+| Custom DNS resolvers, hostname-based listeners, thread bridges, guest mode, instrumentation | Not implemented |
 | AnyIO, full upstream suite, production cleanup | Not verified |
 
 Full API parity, full cancellation/exception semantics, FD duplication and

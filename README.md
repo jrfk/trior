@@ -28,7 +28,7 @@ trior.run(main)
 [Planned APIs](docs/api.md#planned-apis) · [Usage examples](docs/api.md#starting-and-joining-tasks)
 
 Standalone forward and reverse lookups are available as async functions under
-`trior.socket`. The TCP helpers currently accept numeric IP addresses.
+`trior.socket`. TCP clients can connect to hostnames or numeric IP addresses.
 
 ## Performance highlights
 
