@@ -27,6 +27,9 @@ trior.run(main)
 [Implemented APIs](docs/api.md#implemented-apis) ·
 [Planned APIs](docs/api.md#planned-apis) · [Usage examples](docs/api.md#starting-and-joining-tasks)
 
+Standalone forward and reverse lookups are available as async functions under
+`trior.socket`. The TCP helpers currently accept numeric IP addresses.
+
 ## Performance highlights
 
 These historical microbenchmarks compare Trior with Trio 0.35.0 on

@@ -1,9 +1,60 @@
-"""Experimental nonblocking Unix socket adapter; no async DNS yet."""
+"""Experimental nonblocking Unix socket adapter and asynchronous address resolution."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 import socket as _socket
 from socket import AF_INET, AF_INET6, AF_UNIX, SOCK_STREAM, SOCK_DGRAM, SOL_SOCKET, SO_ERROR
 from . import lowlevel
 from ._runtime import Cancelled
+
+
+_resolver_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="trior-resolver")
+
+
+async def _resolve(function, *args):
+    await lowlevel.checkpoint_if_cancelled()
+    # Each completion owns its own writer. A late worker can never signal a
+    # subsequent query, even when the OS recycles the cancelled reader's fd.
+    reader, writer = _socket.socketpair()
+    with reader:
+        try:
+            future = _resolver_pool.submit(function, *args)
+        except BaseException:
+            writer.close()
+            raise
+        future.add_done_callback(lambda _: writer.close())
+        try:
+            await lowlevel.wait_readable(reader)
+            return future.result()
+        finally:
+            future.cancel()
+
+
+async def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    """Resolve a host and service without blocking the event loop on DNS."""
+    await lowlevel.checkpoint_if_cancelled()
+    numeric = _socket.AI_NUMERICHOST | _socket.AI_NUMERICSERV
+    try:
+        if isinstance(host, str) and not host.isascii():
+            import idna
+
+            host = idna.encode(host, uts46=True)
+        addresses = _socket.getaddrinfo(host, port, family, type, proto, flags | numeric)
+    except _socket.gaierror as exc:
+        if exc.errno != _socket.EAI_NONAME:
+            await lowlevel.cancel_shielded_checkpoint()
+            raise
+    except Exception:
+        await lowlevel.cancel_shielded_checkpoint()
+        raise
+    else:
+        await lowlevel.cancel_shielded_checkpoint()
+        return addresses
+    return await _resolve(_socket.getaddrinfo, host, port, family, type, proto, flags)
+
+
+async def getnameinfo(sockaddr, flags):
+    """Resolve a socket address to a host and service in a worker thread."""
+    return await _resolve(_socket.getnameinfo, sockaddr, flags)
 
 
 class SocketType:
