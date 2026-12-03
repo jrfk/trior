@@ -7,7 +7,7 @@ import trior
 
 
 @pytest.mark.parametrize("api", [trio, trior])
-@pytest.mark.parametrize("host", ["127.0.0.1", b"127.0.0.1", "::1", None])
+@pytest.mark.parametrize("host", ["127.0.0.1", b"127.0.0.1", "::1", None, "localhost", b"localhost"])
 def test_open_and_accept(api, host):
     if host == "::1":
         try:
@@ -28,7 +28,8 @@ def test_open_and_accept(api, host):
                 if host is None:
                     assert address[0] == ("::" if ipv6 else "0.0.0.0")
                 with api.socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET) as client:
-                    await client.connect(("::1" if ipv6 else "127.0.0.1", address[1]))
+                    target = (("::1" if ipv6 else "127.0.0.1"), address[1]) if host is None else address
+                    await client.connect(target)
                     async with await listener.accept() as peer:
                         await peer.send_all(b"x")
                         assert await client.recv(1) == b"x"
@@ -54,15 +55,10 @@ def test_invalid_arguments_and_cancellation(api):
     api.run(main)
 
 
-def test_numeric_resolution_and_partial_failure(monkeypatch):
-    from trior import _tcp
-
+def test_partial_failure(monkeypatch):
     async def main():
-        with pytest.raises(socket.gaierror):
-            await trior.open_tcp_listeners(0, host="localhost")
-
-        def resolve(host, port, *, type, flags):
-            assert flags & socket.AI_NUMERICHOST
+        async def resolve(host, port, *, type, flags):
+            assert flags == socket.AI_PASSIVE
             return [(socket.AF_INET, type, 0, "", ("127.0.0.1", 0))] * 2
 
         opened = []
@@ -75,11 +71,36 @@ def test_numeric_resolution_and_partial_failure(monkeypatch):
             opened.append(sock)
             return sock
 
-        monkeypatch.setattr(_tcp.socket, "getaddrinfo", resolve)
+        monkeypatch.setattr(trior.socket, "getaddrinfo", resolve)
         monkeypatch.setattr(trior.socket, "socket", make)
         with pytest.raises(OSError) as exc:
             await trior.open_tcp_listeners(0)
         assert exc.value.errno == errno.EMFILE
         assert opened[0].fileno() == -1
+
+    trior.run(main)
+
+
+def test_cancel_during_listener_resolution(monkeypatch):
+    resolving = trior.Event()
+
+    async def resolve(*args, **kwargs):
+        resolving.set()
+        await trior.sleep_forever()
+
+    def unexpected(*args):
+        pytest.fail("socket opened before resolution finished")
+
+    monkeypatch.setattr(trior.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(trior.socket, "socket", unexpected)
+
+    async def listen():
+        await trior.open_tcp_listeners(0, host="example.invalid")
+
+    async def main():
+        async with trior.open_nursery() as nursery:
+            nursery.start_soon(listen)
+            await resolving.wait()
+            nursery.cancel_scope.cancel()
 
     trior.run(main)
