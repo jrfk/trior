@@ -10,18 +10,18 @@ from ._stream import SocketListener, SocketStream
 
 
 async def open_tcp_listeners(port, *, host=None, backlog=None):
-    """Listen on a numeric IP or, with host=None, available wildcard addresses."""
+    """Listen on the addresses of a hostname, a numeric IP, or wildcard addresses."""
     if not isinstance(port, int):
         raise TypeError("port must be an int")
     if backlog is not None and not isinstance(backlog, int):
         raise TypeError("backlog must be an int or None")
     backlog = 65535 if backlog is None else min(backlog, 65535)
 
-    await lowlevel.checkpoint()
-    addresses = socket.getaddrinfo(
+    addresses = await tsocket.getaddrinfo(
         host, port, type=socket.SOCK_STREAM,
-        flags=socket.AI_PASSIVE | socket.AI_NUMERICHOST | socket.AI_NUMERICSERV,
+        flags=socket.AI_PASSIVE,
     )
+    await lowlevel.checkpoint_if_cancelled()
     listeners = []
     unsupported = []
     with ExitStack() as cleanup:
