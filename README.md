@@ -61,6 +61,13 @@ other pairs are parked. Trior uses epoll. Each time is the median of five trials
 The [fixed-rate benchmark](#fixed-rate-benchmark) reports CPU occupancy
 for a 60-second mixed workload.
 
+### TCP streams on Linux
+
+With 600 loopback TCP connections open and one exchanging 200 echoes per second,
+median process CPU occupancy was 3.27% for Trio 0.35.0 and 2.03% for the Trior
+0.2.0 candidate (64 bytes each way, both endpoints on one core, five trials).
+[Setup, sparse and dense results for 1, 64 and 600 connections](docs/stage21-results.md)
+
 ## Architecture
 
 Python executes user coroutines; Rust owns scheduler state, ready queues,
