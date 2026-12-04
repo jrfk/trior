@@ -1,4 +1,4 @@
-# trior
+# <img src="docs/assets/trior-coil.svg" width="24" height="24" alt=""> trior
 
 [![PyPI version](https://img.shields.io/pypi/v/trior)](https://pypi.org/project/trior/)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue)](https://pypi.org/project/trior/#files)
