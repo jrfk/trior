@@ -1,4 +1,4 @@
-# Trior
+# <img src="https://raw.githubusercontent.com/jrfk/trior/ebd64f97ae2102a67535320b308354f7be1393ca/docs/assets/trior-coil.svg" width="24" height="24" alt=""> Trior
 
 Trior is an experimental async runtime for CPython 3.12. Python runs the
 coroutines and Rust handles scheduling, timers, cancellation and I/O readiness.
