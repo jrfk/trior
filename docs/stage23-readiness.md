@@ -70,3 +70,38 @@ reproduced the earlier 5–8% penalty in steady-state delivery. This does not
 explain all variation in the full startup-to-teardown measurement. Keep both
 changes together for review: the combined variant had the lowest median CPU
 on both dense workloads. These measurements cover Linux only.
+
+## Sparse workload by phase
+
+Run the sparse benchmark command above with `--phases` to emit wall and process
+CPU seconds for each phase in each trial. The measurement boundaries are outside
+the delivery loop. Each sample's phases sum to its overall times. Waiter setup
+includes the existing 10 ms settling sleep. Cancel/join ends when the nursery
+has exited. Socket close covers both ends of all 600 socket pairs.
+
+Compared 157f2fb and 3783479 with the same native extension on Linux x86_64,
+CPython 3.12.16, pinned to CPU 1. Each pair ran both versions in fresh processes
+with equal numbers of before-first and after-first pairs in shuffled order.
+Each trial parked 599 readers and transferred 3,000 bytes on the active pair.
+There were 64 poll pairs and 24 epoll pairs.
+
+| Sparse poll phase | Before CPU ms | After CPU ms | Paired CPU difference ms (approx. 95% interval) |
+|---|---:|---:|---:|
+| Open socket pairs and set nonblocking | 2.094 | 2.072 | -0.005 (-0.047, +0.025) |
+| Start and park waiters | 1.960 | 1.978 | -0.018 (-0.047, +0.047) |
+| Deliver 3,000 bytes individually | 80.697 | 79.050 | -0.767 (-8.940, +5.934) |
+| Cancel and join waiters | 1.447 | 1.465 | -0.002 (-0.048, +0.037) |
+| Close socket pairs | 1.335 | 1.313 | -0.024 (-0.063, +0.005) |
+| End to end, including runtime entry and exit | 87.681 | 86.036 | -0.529 (-8.740, +5.595) |
+
+Before/after are separate medians. The difference column is the median of the
+within-pair differences, with percentile intervals from 3,000 paired bootstrap
+resamples. End-to-end poll wall time was 97.78 / 96.10 ms; median one-core CPU
+occupancy was 89.77 / 89.53%. The earlier poll penalty did not recur. Delivery
+accounts for most of the CPU time and uncertainty. Startup and teardown showed
+no consistent penalty large enough to explain the earlier multi-ms difference.
+The delivery interval still allows either a speedup or a slowdown.
+
+On epoll the median delivery CPU was 9.167 / 8.910 ms (paired difference
+-0.345 ms, interval -0.618 to -0.183). Median total CPU was 16.145 / 16.070 ms
+(paired difference -0.389 ms, interval -0.567 to +0.206).
