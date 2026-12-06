@@ -190,3 +190,40 @@ def test_retired_readiness_after_raw_descriptor_reuse():
             assert alias.recv(1) == b"b"
 
     trior.run(main)
+
+
+def test_epoll_retained_interest_bound():
+    from contextlib import ExitStack
+    import os
+    from pathlib import Path
+    import resource
+
+    if os.environ.get("TRIOR_REACTOR") != "epoll-oneshot":
+        pytest.skip("Linux experimental epoll watch accounting")
+    count = 1056
+    if resource.getrlimit(resource.RLIMIT_NOFILE)[0] < 2 * count + 64:
+        pytest.skip("insufficient fd limit for cache saturation")
+
+    async def main():
+        with ExitStack() as cleanup:
+            readers = set()
+            for _ in range(count):
+                reader, writer = socket.socketpair()
+                cleanup.enter_context(reader)
+                cleanup.enter_context(writer)
+                readers.add(reader.fileno())
+                writer.sendall(b"x")
+                await trior.lowlevel.wait_readable(reader)
+            watches = 0
+            for path in Path("/proc/self/fdinfo").iterdir():
+                try:
+                    info = path.read_text()
+                except FileNotFoundError:
+                    continue
+                watches += sum(
+                    int(line.split()[1]) in readers
+                    for line in info.splitlines() if line.startswith("tfd:")
+                )
+            assert 0 < watches <= 1024
+
+    trior.run(main)
