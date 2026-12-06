@@ -165,3 +165,28 @@ def test_more_than_event_batch(api):
                 a.close()
                 b.close()
     api.run(main)
+
+
+def test_retired_readiness_after_raw_descriptor_reuse():
+    import os
+
+    async def main():
+        old, old_peer = socket.socketpair()
+        fresh, fresh_peer = socket.socketpair()
+        with old, old_peer, fresh, fresh_peer, old.dup() as alias:
+            fd = old.fileno()
+            old_peer.send(b"a")
+            await trior.lowlevel.wait_readable(fd)
+            assert old.recv(1) == b"a"
+            os.dup2(fresh.fileno(), fd)
+            old_peer.send(b"b")
+            with trior.CancelScope(deadline=trior.current_time() + 0.02) as scope:
+                await trior.lowlevel.wait_readable(fd)
+                pytest.fail("retired descriptor woke the replacement")
+            assert scope.cancelled_caught
+            fresh_peer.send(b"c")
+            await trior.lowlevel.wait_readable(fd)
+            assert old.recv(1) == b"c"
+            assert alias.recv(1) == b"b"
+
+    trior.run(main)

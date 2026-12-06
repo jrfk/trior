@@ -105,6 +105,8 @@ mod native {
 
         pub fn register(&mut self, fd: i32, write: bool, task: usize) -> io::Result<bool> {
             if fd < 0 { return Err(io::Error::from_raw_os_error(libc::EBADF)); }
+            #[cfg(target_os = "linux")]
+            if self.slots.is_empty() { self.kernel.reset_if_idle()?; }
             let old = self.slots.get(&fd).copied().unwrap_or_default();
             let mut new = old;
             if new.tasks[write as usize].is_some() { return Ok(false); }
@@ -137,7 +139,11 @@ mod native {
         }
 
         pub fn close(&mut self, fd: i32) -> Vec<usize> {
-            let Some(old) = self.slots.get(&fd).copied() else { return Vec::new(); };
+            let Some(old) = self.slots.get(&fd).copied() else {
+                #[cfg(target_os = "linux")]
+                if let Err(error) = self.kernel.forget(fd) { self.pending_error = Some(error); }
+                return Vec::new();
+            };
             self.discard(fd, old, Slot { tasks: [None; 2], token: old.token });
             old.tasks.into_iter().flatten().collect()
         }
@@ -154,6 +160,12 @@ mod native {
                     if mask & (1 << direction) != 0 {
                         if let Some(task) = new.tasks[direction].take() { ready.push((task, false)); }
                     }
+                }
+                #[cfg(target_os = "linux")]
+                if new.mask() == 0 && self.kernel.retain_delivered(fd) {
+                    self.slots.remove(&fd);
+                    self.tokens.remove(&token);
+                    continue;
                 }
                 if new.mask() != old.mask() {
                     self.update(fd, old, new)?;
