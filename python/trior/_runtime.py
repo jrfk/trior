@@ -9,6 +9,7 @@ from collections import deque
 from ._native import Runtime, Trap, WaitQueue
 
 _runtime = contextvars.ContextVar("rust_trio_runtime")
+_thread_state = contextvars.ContextVar("trior_thread_state")
 _CHECKPOINT = Trap(0)
 _PARK = Trap(3)
 _SHIELDED_CHECKPOINT = Trap(4)
@@ -527,6 +528,28 @@ def open_nursery(*, shield=False):
     return Nursery(shield=shield)
 
 
+class _ThreadState:
+    def __init__(self):
+        self.watchers = open_nursery()
+        self.default_limiter = None
+
+
+async def _run_with_watchers(coro):
+    state = _ThreadState()
+    token = _thread_state.set(state)
+    try:
+        # Exit the private nursery separately so application errors keep their
+        # original type and traceback, including ExceptionGroup nesting.
+        await state.watchers.__aenter__()
+        try:
+            return await coro
+        finally:
+            state.watchers.cancel_scope.cancel()
+            await state.watchers.__aexit__(None, None, None)
+    finally:
+        _thread_state.reset(token)
+
+
 def run(async_fn, *args):
     if _runtime.get(None) is not None:
         raise RuntimeError("nested run")
@@ -536,6 +559,6 @@ def run(async_fn, *args):
         coro = async_fn(*args)
         if not isinstance(coro, types.CoroutineType):
             raise TypeError("expected an async function")
-        return runtime.run(coro, contextvars.copy_context(), Cancelled)
+        return runtime.run(_run_with_watchers(coro), contextvars.copy_context(), Cancelled)
     finally:
         _runtime.reset(token)

@@ -11,6 +11,7 @@ from trior import _runtime as runtime
 def test_runtime_resources_bounded_during_churn():
     async def main():
         native = runtime._runtime.get()
+        baseline_scopes = native.resource_counts()[1]
 
         async def child():
             with runtime.CancelScope() as scope:
@@ -24,7 +25,7 @@ def test_runtime_resources_bounded_during_churn():
                     for _ in range(100):
                         nursery.start_soon(child)
                 tasks, scopes, timers, deadlines = native.resource_counts()
-                assert (tasks, scopes, timers) == (1, 1, 0)
+                assert (tasks, scopes - baseline_scopes, timers) == (1, 1, 0)
                 assert deadlines <= 66
 
     runtime.run(main)

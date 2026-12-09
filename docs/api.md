@@ -17,6 +17,7 @@ tracks compatibility gaps and the cases covered by regression tests.
 | Nurseries | `open_nursery`, `Nursery.start_soon`, `Nursery.start`, `Nursery.cancel_scope`, `TaskStatus.started`, `TASK_STATUS_IGNORED` |
 | Cancellation | `CancelScope` with `cancel()`, `deadline`, `shield`, `cancel_called` and `cancelled_caught`; `Cancelled` |
 | Synchronization | `Event` (`set`, `is_set`, `wait`); `Lock` and `Semaphore` (`acquire`, `acquire_nowait`, `release`, async context managers); `Lock.locked`, `Semaphore.value`, `Semaphore.max_value` |
+| Worker threads | `to_thread.run_sync`, `to_thread.current_default_thread_limiter`, `CapacityLimiter` |
 | Memory channels | `open_memory_channel`, `MemorySendChannel` (`send`, `send_nowait`), `MemoryReceiveChannel` (`receive`, `receive_nowait`, async iteration); both endpoints support `clone`, `close`, `aclose` and context managers |
 | Checkpoints and descriptor readiness | `trior.checkpoint`; under `trior.lowlevel`, `checkpoint`, `checkpoint_if_cancelled`, `cancel_shielded_checkpoint`, `wait_readable`, `wait_writable` and `notify_closing` |
 | Socket facade | Under `trior.socket`, `socket`, `socketpair`, `from_stdlib_socket` and `SocketType`. Async operations include `recv`, `recv_into`, `send` and `accept`. Synchronous operations include `bind`, `listen`, `getsockname`, `setsockopt`, `shutdown`, `fileno`, `close` and context managers. |
@@ -40,7 +41,7 @@ These entries use Trio API names to describe the target scope.
 | Stage | Target scope |
 |---|---|
 | [22 · DNS and connection fallback](ROADMAP.md#follow-up-details) | Async address resolution (`trio.socket.getaddrinfo` and `getnameinfo`) and Happy Eyeballs for hostname-based connections |
-| [25 · Thread bridge](ROADMAP.md#follow-up-details) | Thread interoperability under `trio.to_thread` and `trio.from_thread` |
+| [25 · Thread bridge](ROADMAP.md#follow-up-details) | Callbacks into the event loop under `trio.from_thread` |
 
 Guest mode (`trio.lowlevel.start_guest_run`) and instrumentation
 (`trio.abc.Instrument` and `trio.lowlevel.add_instrument` / `remove_instrument`) are open compatibility gaps.
@@ -99,3 +100,33 @@ async def main():
 
 trior.run(main)
 ```
+
+## Calling a blocking function
+
+Use a worker thread when an async task needs to call a synchronous I/O function.
+
+```python
+from pathlib import Path
+
+import trior
+
+
+async def main():
+    return await trior.to_thread.run_sync(Path("README.md").read_bytes)
+
+
+data = trior.run(main)
+```
+
+The default limiter allows up to 40 workers per run. Pass `limiter=` to set a
+separate concurrency budget. A task waiting for a token can be cancelled before
+its function starts. Once the worker starts, the default is to wait for its
+result even if the calling task is cancelled. With `abandon_on_cancel=True`,
+cancellation lets the task leave while the worker continues. The worker retains
+its token until completion. If the run exits first, the release callback is skipped.
+
+Each call currently starts a daemon thread and uses a socket pair for completion.
+A sleeping worker wakes the existing reactor by closing its socket. Short calls
+therefore pay thread creation and descriptor setup costs. Worker-to-loop calls
+under `from_thread` remain future work. For implicit task borrowers,
+`CapacityLimiter.statistics().borrowers` exposes Trior's opaque task keys.
