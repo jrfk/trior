@@ -532,6 +532,7 @@ class _ThreadState:
     def __init__(self):
         self.watchers = open_nursery()
         self.default_limiter = None
+        self.pool = None
 
 
 async def _run_with_watchers(coro):
@@ -547,6 +548,8 @@ async def _run_with_watchers(coro):
             state.watchers.cancel_scope.cancel()
             await state.watchers.__aexit__(None, None, None)
     finally:
+        if state.pool is not None:
+            state.pool.close()
         _thread_state.reset(token)
 
 

@@ -1,6 +1,7 @@
 """Run synchronous callables in worker threads."""
 import contextvars
 import inspect
+import queue
 import socket
 import sys
 import threading
@@ -26,9 +27,10 @@ def current_default_thread_limiter():
     return state.default_limiter
 
 
-def _work(writer, future, context, function, args):
+def _work(thread, default_name, name, writer, future, context, function, args):
     with writer:
         try:
+            thread.name = default_name if name is None else name
             value = context.run(function, *args)
             if inspect.iscoroutine(value):
                 value.close()
@@ -41,9 +43,54 @@ def _work(writer, future, context, function, args):
     # before the reactor registered the descriptor.
 
 
-async def _finish_abandoned(reader, limiter, borrower):
+def _serve(jobs):
+    thread = threading.current_thread()
+    default_name = thread.name
+    while (job := jobs.get()) is not None:
+        try:
+            _work(thread, default_name, *job)
+        finally:
+            thread.name = default_name
+            del job
+
+
+class _WorkerPool:
+    # All bookkeeping belongs to the event-loop thread. Each worker only
+    # consumes its own mailbox and signals completion through the job socket.
+    def __init__(self):
+        self.workers = set()
+        self.idle = []
+
+    def submit(self, job):
+        if self.idle:
+            jobs = self.idle.pop()
+        else:
+            jobs = queue.SimpleQueue()
+            thread = threading.Thread(target=_serve, args=(jobs,), daemon=True)
+            thread.start()
+            self.workers.add(jobs)
+        jobs.put(job)
+        return jobs
+
+    def recycle(self, jobs):
+        if len(self.idle) < 8:
+            self.idle.append(jobs)
+        else:
+            self.workers.remove(jobs)
+            jobs.put(None)
+
+    def close(self):
+        # Busy abandoned workers consume the sentinel after their call returns.
+        for jobs in self.workers:
+            jobs.put(None)
+        self.workers.clear()
+        self.idle.clear()
+
+
+async def _finish_abandoned(reader, limiter, borrower, pool, jobs):
     with reader:
         await lowlevel.wait_readable(reader)
+        pool.recycle(jobs)
         try:
             limiter.release_on_behalf_of(borrower)
         except BaseException:
@@ -71,11 +118,10 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
     try:
         reader, writer = socket.socketpair()
         try:
-            thread = threading.Thread(
-                target=_work, args=(writer, future, context, sync_fn, args),
-                name=thread_name, daemon=True,
-            )
-            thread.start()
+            if state.pool is None:
+                state.pool = _WorkerPool()
+            name = str(thread_name) if thread_name else None
+            jobs = state.pool.submit((name, writer, future, context, sync_fn, args))
         except BaseException:
             reader.close()
             writer.close()
@@ -90,10 +136,11 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
     except Cancelled:
         # Transfer ownership of the reader and token to the run. Shutdown
         # cancels this watcher without joining an abandoned worker.
-        state.watchers.start_soon(_finish_abandoned, reader, limiter, borrower)
+        state.watchers.start_soon(_finish_abandoned, reader, limiter, borrower, state.pool, jobs)
         raise
     else:
         reader.close()
+        state.pool.recycle(jobs)
         try:
             return future.result()
         finally:

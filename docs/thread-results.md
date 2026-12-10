@@ -31,8 +31,8 @@ one Trior sample consumed 4.94 ms CPU, compared with its 0.24 ms median.
 
 With `sleep(0)` the worker yields to the OS. This puts more of the cost on
 the dispatch path. Trior used a median 30.3% more CPU within pairs. This
-implementation creates a daemon thread and socket pair per call. Worker reuse
-is a candidate for a separate comparison.
+initial implementation created a daemon thread and socket pair per call. See
+the [worker reuse comparison](worker-reuse.md) for follow-up measurements.
 
 ## Scheduler control
 

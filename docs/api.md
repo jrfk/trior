@@ -125,8 +125,10 @@ result even if the calling task is cancelled. With `abandon_on_cancel=True`,
 cancellation lets the task leave while the worker continues. The worker retains
 its token until completion. If the run exits first, the release callback is skipped.
 
-Each call currently starts a daemon thread and uses a socket pair for completion.
-A sleeping worker wakes the existing reactor by closing its socket. Short calls
-therefore pay thread creation and descriptor setup costs. Worker-to-loop calls
+A run reuses up to eight idle daemon threads. The limiter controls how many
+workers may run concurrently. Each call gets a fresh copy of its task context
+and a separate socket pair for completion. Values in `threading.local()` can
+persist between calls on the same worker. Closing the run wakes idle workers
+to exit and lets busy abandoned workers exit after their calls finish. Worker-to-loop calls
 under `from_thread` remain future work. For implicit task borrowers,
 `CapacityLimiter.statistics().borrowers` exposes Trior's opaque task keys.
