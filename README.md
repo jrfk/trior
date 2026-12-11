@@ -27,6 +27,8 @@ trior.run(main)
 [Implemented APIs](docs/api.md#implemented-apis) ·
 [Planned APIs](docs/api.md#planned-apis) · [Usage examples](docs/api.md#starting-and-joining-tasks)
 
+Blocking I/O functions can run in worker threads with `trior.to_thread.run_sync()`. [Worker thread example](docs/api.md#calling-a-blocking-function)
+
 ## Performance highlights
 
 These historical microbenchmarks compare Trior with Trio 0.35.0 on
