@@ -1,32 +1,19 @@
 """Experimental nonblocking Unix socket adapter and asynchronous address resolution."""
-from concurrent.futures import ThreadPoolExecutor
 import os
 import socket as _socket
 from socket import AF_INET, AF_INET6, AF_UNIX, SOCK_STREAM, SOCK_DGRAM, SOL_SOCKET, SO_ERROR
-from . import lowlevel
-from ._runtime import Cancelled
-
-
-_resolver_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="trior-resolver")
+from . import lowlevel, to_thread
+from ._capacity import CapacityLimiter
+from ._runtime import Cancelled, _thread_state
 
 
 async def _resolve(function, *args):
-    await lowlevel.checkpoint_if_cancelled()
-    # Each completion owns its own writer. A late worker can never signal a
-    # subsequent query, even when the OS recycles the cancelled reader's fd.
-    reader, writer = _socket.socketpair()
-    with reader:
-        try:
-            future = _resolver_pool.submit(function, *args)
-        except BaseException:
-            writer.close()
-            raise
-        future.add_done_callback(lambda _: writer.close())
-        try:
-            await lowlevel.wait_readable(reader)
-            return future.result()
-        finally:
-            future.cancel()
+    state = _thread_state.get()
+    if state.dns_limiter is None:
+        state.dns_limiter = CapacityLimiter(8)
+    return await to_thread.run_sync(
+        function, *args, abandon_on_cancel=True, limiter=state.dns_limiter,
+    )
 
 
 async def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
