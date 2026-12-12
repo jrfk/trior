@@ -30,7 +30,7 @@ def test_numeric_lookup_skips_pool(monkeypatch):
     def unexpected(*args):
         pytest.fail("numeric lookup submitted to worker")
 
-    monkeypatch.setattr(trior.socket._resolver_pool, "submit", unexpected)
+    monkeypatch.setattr(trior.to_thread, "run_sync", unexpected)
     assert trior.run(trior.socket.getaddrinfo, "127.0.0.1", 80)
 
 
@@ -82,3 +82,27 @@ def test_cancel_during_resolution(monkeypatch, reverse):
         finally:
             release.set()
     assert finished.wait(5)
+
+
+def test_per_run_dns_budget_and_reuse(monkeypatch):
+    original = trior.to_thread.run_sync
+    observations = []
+
+    async def record(function, *args, limiter, abandon_on_cancel):
+        assert abandon_on_cancel
+        assert limiter.total_tokens == 8
+        assert limiter is not trior.to_thread.current_default_thread_limiter()
+        observations.append(limiter)
+        return await original(function, *args, limiter=limiter, abandon_on_cancel=True)
+
+    monkeypatch.setattr(trior.to_thread, "run_sync", record)
+
+    async def main():
+        await trior.socket.getaddrinfo("localhost", 80)
+        await trior.socket.getnameinfo(("127.0.0.1", 80), socket.NI_NUMERICHOST)
+
+    trior.run(main)
+    trior.run(main)
+    assert observations[0] is observations[1]
+    assert observations[2] is observations[3]
+    assert observations[0] is not observations[2]

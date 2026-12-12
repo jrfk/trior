@@ -16,7 +16,7 @@ benchmark results and owner direction.
 | 22 | Async DNS and Happy Eyeballs | Resolver, hostname clients and listeners, and Happy Eyeballs implemented |
 | 23 | Dense I/O optimization and registration reuse | Planned |
 | 24 | Detailed cancellation / exception / cleanup parity | Planned |
-| 25 | Thread bridge and wakeups | Planned |
+| 25 | Thread bridge and wakeups | Worker calls and capacity limiting implemented. Worker-to-loop calls remain planned. |
 | 26 | Port or adapt upstream Trio tests; compatibility inventory | Planned |
 | 27 | AnyIO compatibility investigation | Planned |
 | 28 | HTTP application benchmarks | Planned |

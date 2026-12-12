@@ -33,9 +33,10 @@ __all__ = [
     "sleep_until",
 ]
 
-from . import lowlevel, socket
+from . import lowlevel, socket, to_thread
+from ._capacity import CapacityLimiter, CapacityLimiterStatistics
 from .lowlevel import BusyResourceError
-__all__ += ["BusyResourceError", "lowlevel", "socket"]
+__all__ += ["BusyResourceError", "CapacityLimiter", "CapacityLimiterStatistics", "lowlevel", "socket", "to_thread"]
 
 from ._stream import SocketListener, SocketStream
 __all__ += ["SocketListener", "SocketStream"]
