@@ -13,7 +13,7 @@ benchmark results and owner direction.
 | 20.5 | OSS-oriented repository structure and package separation | Complete |
 | 20.6 | Nursery.start / TaskStatus | Implemented and Linux-tested |
 | 21 | TCP connect, SocketStream, listeners | Numeric stream and listener APIs implemented; [Linux TCP performance matrix recorded](stage21-results.md) |
-| 22 | Async DNS and Happy Eyeballs | Standalone resolver implemented; TCP integration and fallback pending |
+| 22 | Async DNS and Happy Eyeballs | Resolver and client hostname support implemented; hostname listeners and Happy Eyeballs pending |
 | 23 | Dense I/O optimization and registration reuse | Planned |
 | 24 | Detailed cancellation / exception / cleanup parity | Planned |
 | 25 | Thread bridge and wakeups | Worker calls and capacity limiting implemented. Worker-to-loop calls remain planned. |

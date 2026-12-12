@@ -70,8 +70,6 @@ def test_error_cancel_and_ownership(monkeypatch):
             raise ConnectionRefusedError(errno.ECONNREFUSED, "refused")
 
         monkeypatch.setattr(trior.socket.SocketType, "connect", refuse)
-        with pytest.raises(socket.gaierror):
-            await trior.open_tcp_stream("localhost", 80)
         with pytest.raises(OSError) as raised:
             await trior.open_tcp_stream("127.0.0.1", 1)
         assert raised.value.__cause__.exceptions[0].errno == errno.ECONNREFUSED
@@ -91,3 +89,41 @@ def test_error_cancel_and_ownership(monkeypatch):
         assert opened.pop().fileno() == -1
 
     trior.run(main)
+
+
+@pytest.mark.parametrize("api", [trio, trior])
+@pytest.mark.parametrize("host", ["localhost", b"localhost"])
+def test_hostname_stream(api, host):
+    async def main():
+        listener, = await api.open_tcp_listeners(0, host="127.0.0.1")
+        async with listener:
+            port = listener.socket.getsockname()[1]
+            async with await api.open_tcp_stream(host, port) as client:
+                async with await listener.accept() as server:
+                    await client.send_all(b"x")
+                    assert await server.receive_some(1) == b"x"
+
+    api.run(main)
+
+
+def test_all_candidates_fail_in_order(monkeypatch):
+    ports = (123, 456)
+    sockets = []
+
+    async def resolve(*args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", port))
+                for port in ports]
+
+    async def refuse(sock, target):
+        assert all(previous.fileno() == -1 for previous in sockets)
+        sockets.append(sock)
+        raise OSError(f"refused {target[1]}")
+
+    monkeypatch.setattr(trior.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(trior.socket.SocketType, "connect", refuse)
+    with pytest.raises(OSError) as exc:
+        trior.run(trior.open_tcp_stream, "example.invalid", 80)
+    assert [str(err) for err in exc.value.__cause__.exceptions] == [
+        f"refused {port}" for port in ports
+    ]
+    assert all(sock.fileno() == -1 for sock in sockets)
