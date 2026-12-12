@@ -1,9 +1,47 @@
-"""Experimental nonblocking Unix socket adapter; no async DNS yet."""
+"""Experimental nonblocking Unix socket adapter and asynchronous address resolution."""
 import os
 import socket as _socket
 from socket import AF_INET, AF_INET6, AF_UNIX, SOCK_STREAM, SOCK_DGRAM, SOL_SOCKET, SO_ERROR
-from . import lowlevel
-from ._runtime import Cancelled
+from . import lowlevel, to_thread
+from ._capacity import CapacityLimiter
+from ._runtime import Cancelled, _thread_state
+
+
+async def _resolve(function, *args):
+    state = _thread_state.get()
+    if state.dns_limiter is None:
+        state.dns_limiter = CapacityLimiter(8)
+    return await to_thread.run_sync(
+        function, *args, abandon_on_cancel=True, limiter=state.dns_limiter,
+    )
+
+
+async def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    """Resolve a host and service without blocking the event loop on DNS."""
+    await lowlevel.checkpoint_if_cancelled()
+    numeric = _socket.AI_NUMERICHOST | _socket.AI_NUMERICSERV
+    try:
+        if isinstance(host, str) and not host.isascii():
+            import idna
+
+            host = idna.encode(host, uts46=True)
+        addresses = _socket.getaddrinfo(host, port, family, type, proto, flags | numeric)
+    except _socket.gaierror as exc:
+        if exc.errno != _socket.EAI_NONAME:
+            await lowlevel.cancel_shielded_checkpoint()
+            raise
+    except Exception:
+        await lowlevel.cancel_shielded_checkpoint()
+        raise
+    else:
+        await lowlevel.cancel_shielded_checkpoint()
+        return addresses
+    return await _resolve(_socket.getaddrinfo, host, port, family, type, proto, flags)
+
+
+async def getnameinfo(sockaddr, flags):
+    """Resolve a socket address to a host and service in a worker thread."""
+    return await _resolve(_socket.getnameinfo, sockaddr, flags)
 
 
 class SocketType:

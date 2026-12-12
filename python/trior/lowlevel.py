@@ -15,17 +15,20 @@ def _fd(resource):
 
 
 async def _wait(resource, writable):
-    await _checkpoint_if_cancelled()
-    fd = _fd(resource)
     runtime = _runtime.get()
+    if runtime.is_cancelled():
+        await checkpoint()
+    fd = _fd(resource)
     if not runtime.register_io(fd, writable):
         raise BusyResourceError("another task is waiting on this descriptor")
     try:
         await _yield(_PARK)
-        if runtime.io_closed():
-            raise ClosedResourceError("descriptor closed while waiting")
-    finally:
+    except BaseException:
         runtime.unregister_io()
+        raise
+    # Normal readiness and close notifications detach the waiter in deliver_io.
+    if runtime.io_closed():
+        raise ClosedResourceError("descriptor closed while waiting")
 
 
 async def wait_readable(resource):
