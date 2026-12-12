@@ -90,7 +90,7 @@ CPython 3.15 and free-threaded Python remain unverified.
 | open_tcp_listeners | Numeric IP and wildcard hosts |
 | open_tcp_stream | Numeric destination and optional numeric source IP |
 | Blocking worker calls | `to_thread.run_sync`, per-run default limiter, thread completion via descriptor readiness |
-| DNS, from_thread callbacks, guest mode, instrumentation | Not implemented |
+| Custom DNS resolvers, hostname-based TCP helpers, from_thread callbacks, guest mode, instrumentation | Not implemented |
 | AnyIO, full upstream suite, production cleanup | Not verified |
 
 Full API parity, full cancellation/exception semantics, FD duplication and

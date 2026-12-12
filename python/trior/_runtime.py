@@ -532,6 +532,7 @@ class _ThreadState:
     def __init__(self):
         self.watchers = open_nursery()
         self.default_limiter = None
+        self.dns_limiter = None
         self.pool = None
 
 
