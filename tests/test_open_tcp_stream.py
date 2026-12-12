@@ -121,9 +121,79 @@ def test_all_candidates_fail_in_order(monkeypatch):
 
     monkeypatch.setattr(trior.socket, "getaddrinfo", resolve)
     monkeypatch.setattr(trior.socket.SocketType, "connect", refuse)
+    async def connect_all():
+        with trior.CancelScope(deadline=trior.current_time() + 2):
+            await trior.open_tcp_stream("example.invalid", 80, happy_eyeballs_delay=60)
+
     with pytest.raises(OSError) as exc:
-        trior.run(trior.open_tcp_stream, "example.invalid", 80)
+        trior.run(connect_all)
     assert [str(err) for err in exc.value.__cause__.exceptions] == [
         f"refused {port}" for port in ports
     ]
     assert all(sock.fileno() == -1 for sock in sockets)
+
+
+def test_stalled_first_address_and_family_order(monkeypatch):
+    families = [socket.AF_INET, socket.AF_INET, socket.AF_INET6]
+    seen = []
+
+    async def resolve(*args, **kwargs):
+        return [(family, socket.SOCK_STREAM, 0, "", ("unused", i))
+                for i, family in enumerate(families)]
+
+    async def connect(sock, target):
+        seen.append((target[1], sock, trior.current_time()))
+        if target[1] == 0:
+            await trior.sleep_forever()
+
+    # Real descriptors keep ownership assertions meaningful without requiring IPv6.
+    create = trior.socket.socket
+    monkeypatch.setattr(trior.socket, "socket", lambda *args: create(socket.AF_INET))
+    monkeypatch.setattr(trior.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(trior.socket.SocketType, "connect", connect)
+
+    async def main():
+        start = trior.current_time()
+        with trior.CancelScope(deadline=start + 2) as timeout:
+            async with await trior.open_tcp_stream("test", 80, happy_eyeballs_delay=0.02):
+                assert [entry[0] for entry in seen] == [0, 2]
+                assert seen[1][2] - start >= 0.02
+                assert seen[0][1].fileno() == -1
+                assert seen[1][1].fileno() >= 0
+        assert not timeout.cancelled_caught
+        assert all(sock.fileno() == -1 for _, sock, _ in seen)
+
+    trior.run(main)
+
+
+def test_cancel_overlapping_attempts(monkeypatch):
+    opened = []
+    both_started = trior.Event()
+
+    async def resolve(*args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", port))
+                for port in (1, 2)]
+
+    async def pending(sock, target):
+        opened.append(sock)
+        if len(opened) == 2:
+            both_started.set()
+        await trior.sleep_forever()
+
+    monkeypatch.setattr(trior.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(trior.socket.SocketType, "connect", pending)
+
+    async def client():
+        await trior.open_tcp_stream("test", 80, happy_eyeballs_delay=0)
+
+    async def main():
+        with trior.CancelScope(deadline=trior.current_time() + 2) as timeout:
+            async with trior.open_nursery() as nursery:
+                nursery.start_soon(client)
+                await both_started.wait()
+                nursery.cancel_scope.cancel()
+        assert not timeout.cancelled_caught
+        assert len(opened) == 2
+        assert all(sock.fileno() == -1 for sock in opened)
+
+    trior.run(main)
