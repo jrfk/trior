@@ -165,3 +165,65 @@ def test_more_than_event_batch(api):
                 a.close()
                 b.close()
     api.run(main)
+
+
+def test_retired_readiness_after_raw_descriptor_reuse():
+    import os
+
+    async def main():
+        old, old_peer = socket.socketpair()
+        fresh, fresh_peer = socket.socketpair()
+        with old, old_peer, fresh, fresh_peer, old.dup() as alias:
+            fd = old.fileno()
+            old_peer.send(b"a")
+            await trior.lowlevel.wait_readable(fd)
+            assert old.recv(1) == b"a"
+            os.dup2(fresh.fileno(), fd)
+            old_peer.send(b"b")
+            with trior.CancelScope(deadline=trior.current_time() + 0.02) as scope:
+                await trior.lowlevel.wait_readable(fd)
+                pytest.fail("retired descriptor woke the replacement")
+            assert scope.cancelled_caught
+            fresh_peer.send(b"c")
+            await trior.lowlevel.wait_readable(fd)
+            assert old.recv(1) == b"c"
+            assert alias.recv(1) == b"b"
+
+    trior.run(main)
+
+
+def test_epoll_retained_interest_bound():
+    from contextlib import ExitStack
+    import os
+    from pathlib import Path
+    import resource
+
+    if os.environ.get("TRIOR_REACTOR") != "epoll-oneshot":
+        pytest.skip("Linux experimental epoll watch accounting")
+    count = 1056
+    if resource.getrlimit(resource.RLIMIT_NOFILE)[0] < 2 * count + 64:
+        pytest.skip("insufficient fd limit for cache saturation")
+
+    async def main():
+        with ExitStack() as cleanup:
+            readers = set()
+            for _ in range(count):
+                reader, writer = socket.socketpair()
+                cleanup.enter_context(reader)
+                cleanup.enter_context(writer)
+                readers.add(reader.fileno())
+                writer.sendall(b"x")
+                await trior.lowlevel.wait_readable(reader)
+            watches = 0
+            for path in Path("/proc/self/fdinfo").iterdir():
+                try:
+                    info = path.read_text()
+                except FileNotFoundError:
+                    continue
+                watches += sum(
+                    int(line.split()[1]) in readers
+                    for line in info.splitlines() if line.startswith("tfd:")
+                )
+            assert 0 < watches <= 1024
+
+    trior.run(main)

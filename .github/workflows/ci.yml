@@ -28,3 +28,12 @@ jobs:
           maturin develop --release --locked
           python -m pytest -q
           python examples/basic.py
+      - name: Test experimental one-shot epoll
+        if: runner.os == 'Linux' && matrix.reactor == 'default'
+        run: TRIOR_REACTOR=epoll-oneshot .venv/bin/python -m pytest -q
+      - name: Measure end-to-end epoll rearming
+        if: runner.os == 'Linux' && matrix.reactor == 'default' && github.event_name == 'pull_request'
+        run: .venv/bin/python benchmarks/bench_rearm.py
+      - name: Measure mixed TCP workload for the rearming experiment
+        if: runner.os == 'Linux' && matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'perf/epoll-oneshot-runtime'
+        run: .venv/bin/python benchmarks/bench_mixed_tcp.py
