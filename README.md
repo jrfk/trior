@@ -28,7 +28,7 @@ trior.run(main)
 [Planned APIs](docs/api.md#planned-apis) · [Usage examples](docs/api.md#starting-and-joining-tasks)
 
 Standalone forward and reverse lookups are available as async functions under
-`trior.socket`. TCP clients support Happy Eyeballs for hostnames with multiple addresses.
+`trior.socket`. TCP clients support Happy Eyeballs for hostnames with multiple addresses. TCP listeners can bind to hostnames, numeric IPs, or wildcard addresses.
 
 Blocking I/O functions can run in worker threads with `trior.to_thread.run_sync()`. [Worker thread example](docs/api.md#calling-a-blocking-function)
 
