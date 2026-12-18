@@ -7,27 +7,34 @@ Trior locally.
 
 ## Implemented APIs
 
-The compatibility target is Trio 0.35.0. This table describes Trior's current
-API surface. The [technical handoff](HANDOFF.md#verified-scope-and-current-limitations)
-tracks compatibility gaps and the cases covered by regression tests.
+The table lists public entry points in Trior 0.3.0. Names are relative to
+`trior`. The compatibility target is Trio 0.35.0. Coverage varies by method
+and argument. See [planned APIs](#planned-apis) for known gaps.
 
-| Area | APIs |
-|---|---|
-| Run and timers | `run`, `current_time`, `sleep`, `sleep_until`, `sleep_forever` |
-| Nurseries | `open_nursery`, `Nursery.start_soon`, `Nursery.start`, `Nursery.cancel_scope`, `TaskStatus.started`, `TASK_STATUS_IGNORED` |
-| Cancellation | `CancelScope` with `cancel()`, `deadline`, `shield`, `cancel_called` and `cancelled_caught`; `Cancelled` |
-| Synchronization | `Event` (`set`, `is_set`, `wait`); `Lock` and `Semaphore` (`acquire`, `acquire_nowait`, `release`, async context managers); `Lock.locked`, `Semaphore.value`, `Semaphore.max_value` |
-| Worker threads | `to_thread.run_sync`, `to_thread.current_default_thread_limiter`, `CapacityLimiter` |
-| Memory channels | `open_memory_channel`, `MemorySendChannel` (`send`, `send_nowait`), `MemoryReceiveChannel` (`receive`, `receive_nowait`, async iteration); both endpoints support `clone`, `close`, `aclose` and context managers |
-| Checkpoints and descriptor readiness | `trior.checkpoint`; under `trior.lowlevel`, `checkpoint`, `checkpoint_if_cancelled`, `cancel_shielded_checkpoint`, `wait_readable`, `wait_writable` and `notify_closing` |
-| Socket facade | Under `trior.socket`, `socket`, `socketpair`, `from_stdlib_socket` and `SocketType`. Async operations include `recv`, `recv_into`, `send` and `accept`. Synchronous operations include `bind`, `listen`, `getsockname`, `setsockopt`, `shutdown`, `fileno`, `close` and context managers. |
-| Address resolution | `await trior.socket.getaddrinfo(host, port, family=0, type=0, proto=0, flags=0)` and `await trior.socket.getnameinfo(sockaddr, flags)`. Forward and reverse lookups share a limit of eight blocking workers per run, independent of the default thread limiter. Cancellation abandons an in-flight OS lookup. Custom resolvers are pending. |
-| Connected streams | Wrap a connected stream socket with `SocketStream(sock)`. Supports `send_all`, `receive_some`, `wait_send_all_might_not_block`, `send_eof`, `aclose` and async context management. |
-| Listening streams | `SocketListener(sock)` owns a listening stream socket. `accept()` returns a `SocketStream`; `aclose()` closes the listener. Supports async context management. |
-| Resource and channel exceptions | `BusyResourceError`, `ClosedResourceError`, `BrokenResourceError`, `WouldBlock`, `EndOfChannel` |
+| Area | Available API | Scope |
+|---|---|---|
+| Run and timers | `run(async_fn, *args)`, `current_time()`, `sleep()`, `sleep_until()`, `sleep_forever()` | One run per calling thread at a time |
+| Nurseries | `open_nursery()`, `Nursery.start_soon()`, `Nursery.start()`, `Nursery.cancel_scope`, `TaskStatus.started()`, `TASK_STATUS_IGNORED` | [Startup handshake](#starting-and-joining-tasks). Both start methods accept `name` but do not track it. |
+| Cancellation | `CancelScope`, `Cancelled` | `cancel()`, `deadline`, `shield`, `cancel_called`, `cancelled_caught` |
+| Synchronization | `Event`, `Lock`, `Semaphore` | Events support `set()`, `is_set()` and `wait()`. Locks and semaphores support `acquire()`, `acquire_nowait()`, `release()` and async context management. Also available are `Lock.locked()`, `Semaphore.value` and `Semaphore.max_value`. |
+| Capacity | `CapacityLimiter`, `CapacityLimiterStatistics` | [Task and borrower operations](#limiting-concurrency) |
+| Worker threads | `to_thread.run_sync()`, `to_thread.current_default_thread_limiter()` | [Worker calls](#calling-a-blocking-function) support `thread_name`, `abandon_on_cancel` and `limiter`. |
+| Memory channels | `open_memory_channel(max_buffer_size)`, `MemorySendChannel`, `MemoryReceiveChannel` | `send()`, `send_nowait()`, `receive()`, `receive_nowait()` and async receive iteration. Both endpoints support `clone()`, `close()`, `aclose()` and context managers. |
+| Checkpoints | `checkpoint()`, `lowlevel.checkpoint()`, `lowlevel.checkpoint_if_cancelled()`, `lowlevel.cancel_shielded_checkpoint()` | The top-level `checkpoint` is a Trior convenience alias. |
+| Descriptor readiness | `lowlevel.wait_readable()`, `lowlevel.wait_writable()`, `lowlevel.notify_closing()` | Unix descriptors, one waiter per direction |
+| Sockets | `socket.socket()`, `socket.socketpair()`, `socket.from_stdlib_socket()`, `socket.SocketType` | Async `connect()`, `recv()`, `recv_into()`, `send()` and `accept()`. Synchronous `bind()`, `listen()`, `getsockname()`, `setsockopt()`, `shutdown()`, `fileno()`, `close()` and context management. |
+| DNS | `socket.getaddrinfo()`, `socket.getnameinfo()` | [Forward and reverse lookups](#dns-and-tcp) share a separate limiter. |
+| TCP clients | `open_tcp_stream()`, `SocketStream` | Hostnames and numeric IPs. Streams support `send_all()`, `receive_some()`, `wait_send_all_might_not_block()`, `send_eof()`, `aclose()` and async context management. |
+| TCP listeners | `open_tcp_listeners()`, `SocketListener` | `accept()` returns a `SocketStream`. Listeners support `aclose()` and async context management. |
+| Resource and channel exceptions | `BusyResourceError`, `ClosedResourceError`, `BrokenResourceError`, `WouldBlock`, `EndOfChannel` | See [channel usage](#passing-data-between-tasks). |
 
-Nursery methods accept the `name` argument. Task name tracking and startup
-into a non-ancestor nursery are still pending.
+## DNS and TCP
+
+`await trior.socket.getaddrinfo(host, port, family=0, type=0, proto=0, flags=0)`
+tries numeric resolution first. Blocking lookups and
+`await trior.socket.getnameinfo(sockaddr, flags)` share eight slots per run,
+independent of the default worker limiter. Cancellation stops waiting while
+an in-flight OS lookup continues. See the [resolver tests](../tests/test_resolver.py).
 
 Socket objects support `await sock.connect((numeric_ip, port))` for IPv4 and IPv6. Use an integer port and a numeric scope ID in the IPv6 tuple for scoped addresses. Cancellation closes the connecting socket.
 
@@ -37,15 +44,19 @@ Socket objects support `await sock.connect((numeric_ip, port))` for IPv4 and IPv
 
 ## Planned APIs
 
-These entries use Trio API names to describe the target scope.
+The names below refer to Trio 0.35.0. This is a selected list of gaps and
+candidates for future work. The [roadmap](ROADMAP.md#next-steps) gives the
+current priorities.
 
-| Stage | Target scope |
+| Area | Missing or partial behavior |
 |---|---|
-| [25 · Thread bridge](ROADMAP.md#follow-up-details) | Callbacks into the event loop under `trio.from_thread` |
-
-Guest mode (`trio.lowlevel.start_guest_run`) and instrumentation
-(`trio.abc.Instrument` and `trio.lowlevel.add_instrument` / `remove_instrument`) are open compatibility gaps.
-The [roadmap](ROADMAP.md) tracks the broader compatibility work.
+| Worker callbacks | `from_thread.run_sync()`, `from_thread.run()`, `from_thread.check_cancelled()` |
+| Timeouts | `move_on_after()`, `move_on_at()`, `fail_after()`, `fail_at()`, `TooSlowError`. Use `CancelScope(deadline=...)` for absolute deadlines today. |
+| Tasks and nurseries | Task name tracking, `lowlevel.current_task()` and startup into a non-ancestor nursery |
+| Synchronization | `Condition`, `StrictFIFOLock` and more statistics APIs |
+| Networking | Custom DNS resolvers, `serve_tcp()`, `serve_listeners()` and TLS streams |
+| Files and processes | `open_file()`, `wrap_file()`, `run_process()` |
+| Embedding and instrumentation | `lowlevel.start_guest_run()`, `abc.Instrument`, `lowlevel.add_instrument()`, `lowlevel.remove_instrument()` |
 
 ## Starting and joining tasks
 
@@ -75,7 +86,7 @@ trior.run(main)
 
 ## Passing data between tasks
 
-`trior.open_memory_channel(capacity)` returns a send and a receive
+`trior.open_memory_channel(max_buffer_size)` returns a send and a receive
 endpoint. Use capacity `0` for an unbuffered handoff. A receiver using
 `async for` stops once all send endpoints are closed and any buffered
 values have been consumed.
@@ -100,6 +111,19 @@ async def main():
 
 trior.run(main)
 ```
+
+## Limiting concurrency
+
+Use `async with limiter` for a task-owned token. A `CapacityLimiter` also
+supports `acquire()`, `acquire_nowait()` and `release()`. For an explicit
+borrower, use `acquire_on_behalf_of()`, `acquire_on_behalf_of_nowait()` and
+`release_on_behalf_of()`. Each borrower can hold one token.
+
+Set `total_tokens` to change capacity. Read `borrowed_tokens` and
+`available_tokens` for current usage. `statistics()` returns a
+`CapacityLimiterStatistics` snapshot with total and borrowed counts,
+`borrowers` and `tasks_waiting`. Implicit task borrowers appear as opaque
+Trior task keys. See the [capacity tests](../tests/test_capacity.py).
 
 ## Calling a blocking function
 
@@ -129,6 +153,4 @@ A run reuses up to eight idle daemon threads. The limiter controls how many
 workers may run concurrently. Each call gets a fresh copy of its task context
 and a separate socket pair for completion. Values in `threading.local()` can
 persist between calls on the same worker. Closing the run wakes idle workers
-to exit and lets busy abandoned workers exit after their calls finish. Worker-to-loop calls
-under `from_thread` remain future work. For implicit task borrowers,
-`CapacityLimiter.statistics().borrowers` exposes Trior's opaque task keys.
+to exit and lets busy abandoned workers exit after their calls finish.
