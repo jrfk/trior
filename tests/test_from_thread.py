@@ -1,0 +1,123 @@
+import contextvars
+import socket
+import subprocess
+import sys
+import textwrap
+import threading
+
+import pytest
+import trio
+import trior
+
+
+@pytest.fixture(params=[trio, trior], ids=["trio", "trior"])
+def api(request):
+    return request.param
+
+
+def test_callback_context_and_reuse(api):
+    marker = contextvars.ContextVar("marker")
+    caller = threading.get_ident()
+
+    def callback(x, y):
+        assert threading.get_ident() == caller
+        assert marker.get() == "worker"
+        assert api.current_time() > 0
+        marker.set("callback")
+        return x + y
+
+    def worker(value):
+        assert threading.get_ident() != caller
+        assert marker.get() == value
+        marker.set("worker")
+        for _ in range(3):
+            assert api.from_thread.run_sync(callback, value, 1) == value + 1
+            assert marker.get() == "worker"
+
+    async def main():
+        for value in range(3):
+            marker.set(value)
+            await api.to_thread.run_sync(worker, value)
+            assert marker.get() == value
+
+    api.run(main)
+
+
+def test_callback_failure_does_not_break_worker(api):
+    error = ValueError("callback failed")
+
+    def fail():
+        raise error
+
+    async def async_fn():
+        pass
+
+    def worker():
+        with pytest.raises(ValueError) as caught:
+            api.from_thread.run_sync(fail)
+        assert caught.value is error
+        with pytest.raises(TypeError):
+            api.from_thread.run_sync(async_fn)
+        assert api.from_thread.run_sync(str, 42) == "42"
+
+    api.run(api.to_thread.run_sync, worker)
+
+
+def test_reject_call_outside_worker(api):
+    with pytest.raises(RuntimeError):
+        api.from_thread.run_sync(int)
+
+    async def main():
+        with pytest.raises(RuntimeError):
+            api.from_thread.run_sync(int)
+
+    api.run(main)
+
+
+def test_idle_loop_wakes_for_callback(api):
+    code = textwrap.dedent(f"""
+        import {api.__name__} as api
+        import time
+
+        def worker():
+            time.sleep(0.03)
+            return api.from_thread.run_sync(int, "42")
+
+        assert api.run(api.to_thread.run_sync, worker) == 42
+    """)
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=5)
+
+
+def test_callback_after_shutdown(api):
+    reader, writer = socket.socketpair()
+    release = threading.Event()
+    done = threading.Event()
+    errors = []
+
+    def worker():
+        writer.sendall(b"!")
+        try:
+            assert release.wait(5)
+            api.from_thread.run_sync(int)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    async def main():
+        async def child():
+            await api.to_thread.run_sync(worker, abandon_on_cancel=True)
+
+        async with api.open_nursery() as nursery:
+            nursery.start_soon(child)
+            await api.lowlevel.wait_readable(reader)
+            nursery.cancel_scope.cancel()
+
+    with reader, writer:
+        try:
+            api.run(main)
+        finally:
+            release.set()
+        assert done.wait(5)
+    assert len(errors) == 1
+    assert isinstance(errors[0], api.RunFinishedError)

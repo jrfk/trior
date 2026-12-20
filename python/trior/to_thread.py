@@ -8,6 +8,7 @@ import threading
 from concurrent.futures import Future
 
 from . import lowlevel
+from .from_thread import _Bridge, _worker
 from ._capacity import CapacityLimiter
 from ._runtime import Cancelled, CancelScope, _runtime, _thread_state
 
@@ -27,11 +28,15 @@ def current_default_thread_limiter():
     return state.default_limiter
 
 
-def _work(thread, default_name, name, writer, future, context, function, args):
-    with writer:
+def _work(thread, default_name, name, bridge, future, context, function, args):
+    with bridge.writer:
         try:
             thread.name = default_name if name is None else name
-            value = context.run(function, *args)
+            _worker.bridge = bridge
+            try:
+                value = context.run(function, *args)
+            finally:
+                del _worker.bridge
             if inspect.iscoroutine(value):
                 value.close()
                 raise TypeError("run_sync expected a synchronous function")
@@ -87,9 +92,21 @@ class _WorkerPool:
         self.idle.clear()
 
 
-async def _finish_abandoned(reader, limiter, borrower, pool, jobs):
-    with reader:
+async def _wait_for_worker(reader, bridge):
+    while True:
         await lowlevel.wait_readable(reader)
+        if bridge.request is None:
+            # Normal completion needs no extra syscall. Only the worker can
+            # signal readiness, and a request stays live until acknowledged.
+            return
+        if not reader.recv(1):
+            return
+        bridge.dispatch(reader)
+
+
+async def _finish_abandoned(reader, bridge, limiter, borrower, pool, jobs):
+    with reader:
+        await _wait_for_worker(reader, bridge)
         pool.recycle(jobs)
         try:
             limiter.release_on_behalf_of(borrower)
@@ -121,7 +138,10 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
             if state.pool is None:
                 state.pool = _WorkerPool()
             name = str(thread_name) if thread_name else None
-            jobs = state.pool.submit((name, writer, future, context, sync_fn, args))
+            reader.setblocking(False)
+            writer.setblocking(True)
+            bridge = _Bridge(writer)
+            jobs = state.pool.submit((name, bridge, future, context, sync_fn, args))
         except BaseException:
             reader.close()
             writer.close()
@@ -132,11 +152,13 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
 
     try:
         with CancelScope(shield=not abandon):
-            await lowlevel.wait_readable(reader)
+            await _wait_for_worker(reader, bridge)
     except Cancelled:
         # Transfer ownership of the reader and token to the run. Shutdown
         # cancels this watcher without joining an abandoned worker.
-        state.watchers.start_soon(_finish_abandoned, reader, limiter, borrower, state.pool, jobs)
+        state.watchers.start_soon(
+            _finish_abandoned, reader, bridge, limiter, borrower, state.pool, jobs
+        )
         raise
     else:
         reader.close()

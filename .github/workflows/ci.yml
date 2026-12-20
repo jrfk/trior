@@ -37,3 +37,11 @@ jobs:
       - name: Measure mixed TCP workload for the rearming experiment
         if: runner.os == 'Linux' && matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'perf/epoll-oneshot-runtime'
         run: .venv/bin/python benchmarks/bench_mixed_tcp.py
+      - name: Check worker callback latency and idle CPU
+        if: matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'feat/from-thread-run-sync'
+        run: |
+          for trial in 1 2 3; do
+            for api in trio trior; do
+              .venv/bin/python benchmarks/bench_from_thread.py "$api"
+            done
+          done
