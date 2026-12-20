@@ -132,38 +132,38 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
     borrower = object()
     future = Future()
     await limiter.acquire_on_behalf_of(borrower)
-    try:
-        reader, writer = socket.socketpair()
+    with CancelScope(shield=not abandon) as wait_scope:
         try:
-            if state.pool is None:
-                state.pool = _WorkerPool()
-            name = str(thread_name) if thread_name else None
-            reader.setblocking(False)
-            writer.setblocking(True)
-            bridge = _Bridge(writer)
-            jobs = state.pool.submit((name, bridge, future, context, sync_fn, args))
+            reader, writer = socket.socketpair()
+            try:
+                if state.pool is None:
+                    state.pool = _WorkerPool()
+                name = str(thread_name) if thread_name else None
+                reader.setblocking(False)
+                writer.setblocking(True)
+                bridge = _Bridge(writer, _runtime.get().worker_cancellation())
+                jobs = state.pool.submit((name, bridge, future, context, sync_fn, args))
+            except BaseException:
+                reader.close()
+                writer.close()
+                raise
         except BaseException:
-            reader.close()
-            writer.close()
-            raise
-    except BaseException:
-        limiter.release_on_behalf_of(borrower)
-        raise
-
-    try:
-        with CancelScope(shield=not abandon) as wait_scope:
-            await _wait_for_worker(reader, bridge, wait_scope)
-    except Cancelled:
-        # Transfer ownership of the reader and token to the run. Shutdown
-        # cancels this watcher without joining an abandoned worker.
-        state.watchers.start_soon(
-            _finish_abandoned, reader, bridge, limiter, borrower, state.pool, jobs
-        )
-        raise
-    else:
-        reader.close()
-        state.pool.recycle(jobs)
-        try:
-            return future.result()
-        finally:
             limiter.release_on_behalf_of(borrower)
+            raise
+
+        try:
+            await _wait_for_worker(reader, bridge, wait_scope)
+        except Cancelled:
+            # Transfer ownership of the reader and token to the run. Shutdown
+            # cancels this watcher without joining an abandoned worker.
+            state.watchers.start_soon(
+                _finish_abandoned, reader, bridge, limiter, borrower, state.pool, jobs
+            )
+            raise
+
+    reader.close()
+    state.pool.recycle(jobs)
+    try:
+        return future.result()
+    finally:
+        limiter.release_on_behalf_of(borrower)

@@ -20,7 +20,8 @@ class _Bridge:
     # Each job already owns a socket pair. One byte requests a callback,
     # one byte acknowledges it, and EOF in either direction signals shutdown.
     # A synchronous worker can have at most one outstanding request.
-    def __init__(self, writer):
+    def __init__(self, writer, cancellation):
+        self.cancellation = cancellation
         self.writer = writer
         self.request = None
 
@@ -111,3 +112,10 @@ def run_sync(sync_fn, *args):
 def run(async_fn, *args):
     """Wait in a Trior worker for async_fn(*args) on its originating loop."""
     return _current_bridge().call(async_fn, args, is_async=True)
+
+
+def check_cancelled():
+    """Raise Cancelled if the task that started this worker was cancelled."""
+    scope = _current_bridge().cancellation.cancelled_scope()
+    if scope is not None:
+        raise Cancelled(scope)
