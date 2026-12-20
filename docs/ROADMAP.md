@@ -11,7 +11,8 @@ active at once.
    `from_thread.run()` for async callbacks and `from_thread.check_cancelled()`
    for cooperative cancellation. Verify loop-thread execution, return values,
    exceptions, context variables, worker reuse and shutdown against Trio.
-   Measure idle CPU and round-trip latency with no other timers or I/O.
+   Extend the [idle CPU and latency measurements](worker-callbacks.md)
+   to asynchronous callbacks.
 2. **Expand cancellation coverage (Stages 24 and 26).** Exercise cancellation
    during nursery startup, simultaneous readiness and cancellation, nested
    exception groups and cleanup. Add deadline helpers with differential tests

@@ -37,28 +37,3 @@ jobs:
       - name: Measure mixed TCP workload for the rearming experiment
         if: runner.os == 'Linux' && matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'perf/epoll-oneshot-runtime'
         run: .venv/bin/python benchmarks/bench_mixed_tcp.py
-      - name: Check worker callback latency and idle CPU
-        if: matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'feat/from-thread-run-sync'
-        run: |
-          for trial in 1 2 3; do
-            for api in trio trior; do
-              .venv/bin/python benchmarks/bench_from_thread.py "$api"
-            done
-          done
-      - name: Compare scheduler with the previous native implementation
-        if: matrix.os == 'ubuntu-latest' && matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'feat/from-thread-run-sync'
-        run: |
-          source .venv/bin/activate
-          mkdir -p /tmp/current
-          cp -r python/trior /tmp/current/
-          git fetch --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          git show FETCH_HEAD:src/runtime.rs > src/runtime.rs
-          maturin develop --release --locked
-          mkdir -p /tmp/base
-          cp -r python/trior /tmp/base/
-          for trial in 1 2 3 4 5; do
-            for variant in base current current base; do
-              echo "$variant"
-              PYTHONPATH=/tmp/$variant python benchmarks/bench_task_loop.py trior checkpoint
-            done
-          done

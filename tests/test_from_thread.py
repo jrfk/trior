@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import contextvars
 import socket
 import subprocess
@@ -140,10 +141,41 @@ def test_worker_can_drop_but_not_use_runtime():
     old_hook = sys.unraisablehook
     try:
         sys.unraisablehook = errors.append
-        thread = threading.Thread(target=drop_runtime)
-        thread.start()
-        thread.join()
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(drop_runtime).result(timeout=5)
     finally:
         sys.unraisablehook = old_hook
     assert not owners
     assert not errors
+
+
+def test_watcher_services_callback_after_abandonment():
+    # The cancelled caller has exited. Only the cleanup watcher owns the
+    # worker socket, and the script must finish without a timer on the loop.
+    code = textwrap.dedent("""
+        import threading
+        import trior
+
+        release = threading.Event()
+        started = trior.Event()
+        finished = trior.Event()
+
+        def worker():
+            trior.from_thread.run_sync(started.set)
+            assert release.wait(3)
+            trior.from_thread.run_sync(finished.set)
+
+        async def caller():
+            await trior.to_thread.run_sync(worker, abandon_on_cancel=True)
+
+        async def main():
+            async with trior.open_nursery() as nursery:
+                nursery.start_soon(caller)
+                await started.wait()
+                nursery.cancel_scope.cancel()
+            release.set()
+            await finished.wait()
+
+        trior.run(main)
+    """)
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=6)
