@@ -15,9 +15,9 @@ async def echo(value):
 
 def worker():
     if sys.argv[2:] == ["--async"]:
-        call, callback = api.from_thread.run, echo
+        call, callback, count = api.from_thread.run, echo, 3000
     else:
-        call, callback = api.from_thread.run_sync, int
+        call, callback, count = api.from_thread.run_sync, int, 1000
     assert call(callback, 42) == 42
     wall = time.perf_counter()
     cpu = time.process_time()
@@ -26,7 +26,7 @@ def worker():
     elapsed = time.perf_counter() - wall
     samples = []
     cpu = time.process_time()
-    for i in range(3000):
+    for i in range(count):
         start = time.perf_counter_ns()
         result = call(callback, i)
         samples.append(time.perf_counter_ns() - start)
