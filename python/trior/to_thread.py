@@ -92,7 +92,7 @@ class _WorkerPool:
         self.idle.clear()
 
 
-async def _wait_for_worker(reader, bridge):
+async def _wait_for_worker(reader, bridge, wait_scope=None):
     while True:
         await lowlevel.wait_readable(reader)
         if bridge.request is None:
@@ -101,7 +101,7 @@ async def _wait_for_worker(reader, bridge):
             return
         if not reader.recv(1):
             return
-        bridge.dispatch(reader)
+        await bridge.dispatch(reader, wait_scope)
 
 
 async def _finish_abandoned(reader, bridge, limiter, borrower, pool, jobs):
@@ -151,8 +151,8 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
         raise
 
     try:
-        with CancelScope(shield=not abandon):
-            await _wait_for_worker(reader, bridge)
+        with CancelScope(shield=not abandon) as wait_scope:
+            await _wait_for_worker(reader, bridge, wait_scope)
     except Cancelled:
         # Transfer ownership of the reader and token to the run. Shutdown
         # cancels this watcher without joining an abandoned worker.
