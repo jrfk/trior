@@ -9,7 +9,8 @@ active at once.
 1. **External threads (Stage 25).** Define explicit thread token support
    for callbacks from threads outside the worker pool. Exercise admission,
    shutdown races, context isolation and use of a token after its run ends.
-   Retain the [worker callback measurements](worker-callbacks.md) as a baseline.
+   Retain the [worker callback measurements](worker-callbacks.md) and
+   [worker cancellation benchmark](worker-cancellation.md) as baselines.
 2. **Expand cancellation coverage (Stages 24 and 26).** Exercise cancellation
    during nursery startup, simultaneous readiness and cancellation, nested
    exception groups and cleanup. Add deadline helpers with differential tests

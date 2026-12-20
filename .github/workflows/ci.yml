@@ -37,11 +37,3 @@ jobs:
       - name: Measure mixed TCP workload for the rearming experiment
         if: runner.os == 'Linux' && matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'perf/epoll-oneshot-runtime'
         run: .venv/bin/python benchmarks/bench_mixed_tcp.py
-      - name: Measure cooperative cancellation checks
-        if: matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'feat/from-thread-check-cancelled'
-        run: |
-          for trial in 1 2 3; do
-            for api in trio trior trior trio; do
-              .venv/bin/python benchmarks/bench_worker_check.py "$api"
-            done
-          done
