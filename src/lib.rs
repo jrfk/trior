@@ -10,6 +10,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<runtime::Runtime>()?;
     m.add_class::<runtime::Trap>()?;
     m.add_class::<runtime::WaitQueue>()?;
-    m.add_function(wrap_pyfunction!(runtime::worker_cancelled_scope, m)?)?;
+    m.add_function(wrap_pyfunction!(runtime::check_cancelled, m)?)?;
     Ok(())
 }

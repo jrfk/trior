@@ -113,14 +113,20 @@ impl WorkerCancellation {
     }
 }
 
+/// Raise Cancelled if the task that started this worker was cancelled.
 #[pyfunction]
-pub(crate) fn worker_cancelled_scope() -> PyResult<Option<usize>> {
-    WORKER_CANCEL.with_borrow(|slot| {
+pub(crate) fn check_cancelled(py: Python<'_>) -> PyResult<()> {
+    let id = WORKER_CANCEL.with_borrow(|slot| -> PyResult<usize> {
         let scope = slot.as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("expected a Trior worker thread"))?;
-        let id = scope.load(Ordering::Relaxed);
-        Ok((id != usize::MAX).then_some(id))
-    })
+        Ok(scope.load(Ordering::Relaxed))
+    })?;
+    if id == usize::MAX {
+        return Ok(());
+    }
+    // Construct the Python exception only after releasing the TLS borrow.
+    let cancelled = py.import("trior")?.getattr("Cancelled")?.call1((id,))?;
+    Err(PyErr::from_value(cancelled))
 }
 
 #[derive(Default)]

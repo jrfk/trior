@@ -7,7 +7,7 @@ import threading
 import types
 from concurrent.futures import Future
 
-from ._native import worker_cancelled_scope as _worker_cancelled_scope
+from ._native import check_cancelled as check_cancelled
 from ._runtime import Cancelled, _runtime, _thread_state, open_nursery
 
 _worker = threading.local()
@@ -113,12 +113,3 @@ def run_sync(sync_fn, *args):
 def run(async_fn, *args):
     """Wait in a Trior worker for async_fn(*args) on its originating loop."""
     return _current_bridge().call(async_fn, args, is_async=True)
-
-
-def check_cancelled():
-    """Raise Cancelled if the task that started this worker was cancelled."""
-    if _runtime.get(None) is not None:
-        raise RuntimeError("expected a Trior worker thread")
-    scope = _worker_cancelled_scope()
-    if scope is not None:
-        raise Cancelled(scope)
