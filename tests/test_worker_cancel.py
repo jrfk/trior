@@ -43,23 +43,32 @@ def test_cancel_worker_and_reuse(api):
 
 
 def test_worker_follows_shield_changes(api):
+    trace = []
     def worker(outer, inner):
         api.from_thread.run_sync(outer.cancel)
         assert api.from_thread.check_cancelled() is None
         api.from_thread.run_sync(setattr, inner, "shield", False)
         with pytest.raises(api.Cancelled):
             api.from_thread.check_cancelled()
+        trace.append("observed")
         api.from_thread.run_sync(setattr, inner, "shield", True)
-        assert api.from_thread.check_cancelled() is None
+        trace.append(("reshield", inner.shield))
+        try:
+            api.from_thread.check_cancelled()
+        except api.Cancelled:
+            trace.append("still cancelled")
+            raise
+        trace.append("protected")
         api.from_thread.run_sync(inner.cancel)
+        trace.append("inner cancelled")
         api.from_thread.check_cancelled()
 
     async def main():
         with api.CancelScope() as outer:
             with api.CancelScope(shield=True) as inner:
                 await api.to_thread.run_sync(worker, outer, inner)
-            assert inner.cancelled_caught
-        assert not outer.cancelled_caught
+            trace.append("exited inner")
+        assert (inner.cancelled_caught, outer.cancelled_caught) == (True, False), str(trace)
 
     api.run(main)
 
