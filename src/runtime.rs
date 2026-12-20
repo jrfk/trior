@@ -97,14 +97,30 @@ struct WorkerCancellation {
     scope: Arc<AtomicUsize>,
 }
 
+thread_local! {
+    static WORKER_CANCEL: std::cell::RefCell<Option<Arc<AtomicUsize>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 #[pymethods]
 impl WorkerCancellation {
-    fn cancelled_scope(&self) -> Option<usize> {
-        match self.scope.load(Ordering::Relaxed) {
-            usize::MAX => None,
-            id => Some(id),
-        }
+    fn attach(&self) {
+        WORKER_CANCEL.set(Some(Arc::clone(&self.scope)));
     }
+
+    fn clear(&self) {
+        WORKER_CANCEL.set(None);
+    }
+}
+
+#[pyfunction]
+pub(crate) fn worker_cancelled_scope() -> PyResult<Option<usize>> {
+    WORKER_CANCEL.with_borrow(|slot| {
+        let scope = slot.as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("expected a Trior worker thread"))?;
+        let id = scope.load(Ordering::Relaxed);
+        Ok((id != usize::MAX).then_some(id))
+    })
 }
 
 #[derive(Default)]

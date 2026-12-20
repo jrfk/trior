@@ -34,8 +34,10 @@ def _work(thread, default_name, name, bridge, future, context, function, args):
             thread.name = default_name if name is None else name
             _worker.bridge = bridge
             try:
+                bridge.cancellation.attach()
                 value = context.run(function, *args)
             finally:
+                bridge.cancellation.clear()
                 del _worker.bridge
             if inspect.iscoroutine(value):
                 value.close()
