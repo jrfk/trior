@@ -202,19 +202,24 @@ impl State {
         self.wake_cancelled();
     }
 
-    fn refresh_worker_checks(&self) {
+    fn notify_cancelled_workers(&self) {
         for (&wait, (task, snapshot)) in &self.worker_checks {
             // Ignore the internal wait shield and any nested callback scope.
             // Nursery.start can change the prefix while the worker is running.
             let stack = &self.task(*task).scopes;
             let end = stack.iter().position(|&id| id == wait).expect("active worker wait");
-            let scope = Self::cancel_for(&self.scopes, &stack[..end]);
-            snapshot.store(scope.unwrap_or(usize::MAX), Ordering::Relaxed);
+            // Trio keeps the first cancellation delivered to this job even
+            // if the caller later enables a shield. Only the loop writes.
+            if snapshot.load(Ordering::Relaxed) == usize::MAX {
+                if let Some(scope) = Self::cancel_for(&self.scopes, &stack[..end]) {
+                    snapshot.store(scope, Ordering::Relaxed);
+                }
+            }
         }
     }
 
     fn wake_cancelled(&mut self) {
-        self.refresh_worker_checks();
+        self.notify_cancelled_workers();
         let cancelled: Vec<_> = self.tasks.iter()
             .filter(|(_, task)| matches!(task.status, Status::Sleeping | Status::Parked))
             .filter_map(|(&id, _)| self.effective_cancel(id).map(|scope| (id, scope)))
@@ -433,9 +438,7 @@ impl Runtime {
     fn set_shield(&self, scope: usize, shield: bool) -> PyResult<()> {
         let mut state = self.state()?;
         state.scopes.get_mut(&scope).unwrap().shield = shield;
-        if shield {
-            state.refresh_worker_checks();
-        } else {
+        if !shield {
             state.wake_cancelled();
         }
         Ok(())
@@ -557,7 +560,7 @@ impl Runtime {
         if let Some(waiter) = waiter {
             state.enqueue(waiter);
         }
-        state.refresh_worker_checks();
+        state.notify_cancelled_workers();
         // Only this transferred subtree could have gained cancellation.
         for id in ids {
             if matches!(state.task(id).status, Status::Sleeping | Status::Parked) {

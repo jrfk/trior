@@ -43,39 +43,31 @@ def test_cancel_worker_and_reuse(api):
 
 
 def test_worker_follows_shield_changes(api):
-    trace = []
     def worker(outer, inner):
         api.from_thread.run_sync(outer.cancel)
         assert api.from_thread.check_cancelled() is None
         api.from_thread.run_sync(setattr, inner, "shield", False)
         with pytest.raises(api.Cancelled):
             api.from_thread.check_cancelled()
-        trace.append("observed")
+        # Re-enabling the shield does not retract a delivered cancellation.
         api.from_thread.run_sync(setattr, inner, "shield", True)
-        trace.append(("reshield", inner.shield))
-        try:
-            api.from_thread.check_cancelled()
-        except api.Cancelled:
-            trace.append("still cancelled")
-            raise
-        trace.append("protected")
-        api.from_thread.run_sync(inner.cancel)
-        trace.append("inner cancelled")
         api.from_thread.check_cancelled()
+        pytest.fail("worker forgot the cancellation")
 
     async def main():
         with api.CancelScope() as outer:
             with api.CancelScope(shield=True) as inner:
                 await api.to_thread.run_sync(worker, outer, inner)
-            trace.append("exited inner")
-        assert (inner.cancelled_caught, outer.cancelled_caught) == (True, False), str(trace)
+        assert not inner.cancelled_caught
+        assert outer.cancelled_caught
 
     api.run(main)
 
 
 def test_worker_observes_deadline(api):
     def worker(scope):
-        api.from_thread.run_sync(setattr, scope, "deadline", api.from_thread.run_sync(api.current_time) + 0.03)
+        now = api.from_thread.run_sync(api.current_time)
+        api.from_thread.run_sync(setattr, scope, "deadline", now + 0.03)
         stop = time.monotonic() + 3
         while time.monotonic() < stop:
             api.from_thread.check_cancelled()
@@ -127,3 +119,25 @@ def test_check_after_abandonment(api, after_shutdown):
         release.set()
     assert finished.wait(3)
     assert outcomes == [api.Cancelled]
+
+
+def test_worker_ignores_cancellation_in_sibling(api):
+    def worker(cancel_sibling):
+        api.from_thread.run_sync(cancel_sibling)
+        assert api.from_thread.check_cancelled() is None
+
+    async def sibling(*, task_status):
+        with api.CancelScope() as scope:
+            task_status.started(scope.cancel)
+            await api.sleep_forever()
+        assert scope.cancelled_caught
+
+    async def main():
+        async with api.open_nursery() as nursery:
+            cancel = await nursery.start(sibling)
+            try:
+                await api.to_thread.run_sync(worker, cancel)
+            finally:
+                cancel()
+
+    api.run(main)
