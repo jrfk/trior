@@ -25,15 +25,17 @@ def worker():
     idle = time.process_time() - cpu
     elapsed = time.perf_counter() - wall
     samples = []
-    for i in range(1000):
+    cpu = time.process_time()
+    for i in range(3000):
         start = time.perf_counter_ns()
         result = call(callback, i)
         samples.append(time.perf_counter_ns() - start)
         assert result == i
-    print(api.__name__, call.__name__, f"idle_wall_ms={elapsed * 1000:.3f}",
+    active = time.process_time() - cpu
+    print(api.__name__, call.__name__, f"active_cpu_ms={active * 1000:.3f}", f"idle_wall_ms={elapsed * 1000:.3f}",
           f"idle_cpu_ms={idle * 1000:.3f}", f"roundtrips={len(samples)}",
           f"p50_us={statistics.median(samples) / 1000:.2f}",
-          f"p99_us={sorted(samples)[989] / 1000:.2f}")
+          f"p99_us={sorted(samples)[len(samples) * 99 // 100 - 1] / 1000:.2f}")
 
 
 api.run(api.to_thread.run_sync, worker)

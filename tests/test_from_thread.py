@@ -100,7 +100,10 @@ def test_callback_after_shutdown(api, method):
         writer.sendall(b"!")
         try:
             assert release.wait(5)
-            getattr(api.from_thread, method)(api.sleep if method == 'run' else int, 0)
+            if method == "run":
+                api.from_thread.run(api.sleep, 0)
+            else:
+                api.from_thread.run_sync(int)
         except BaseException as exc:
             errors.append(exc)
         finally:
@@ -270,3 +273,27 @@ def test_cancel_async_callback_in_worker(api):
         api.run(main)
     """)
     subprocess.run([sys.executable, "-c", code], check=True, timeout=6)
+
+
+def test_async_callback_can_shield_and_return(api):
+    async def callback(scope):
+        with api.CancelScope(shield=True):
+            scope.cancel()
+            await api.lowlevel.checkpoint()
+            return 42
+
+    def worker(scope):
+        return api.from_thread.run(callback, scope)
+
+    async def main():
+        returned = []
+        with api.CancelScope() as scope:
+            result = await api.to_thread.run_sync(worker, scope)
+            assert result == 42
+            returned.append(result)
+            await api.lowlevel.checkpoint()
+            pytest.fail("outer cancellation was lost")
+        assert returned == [42]
+        assert scope.cancelled_caught
+
+    api.run(main)

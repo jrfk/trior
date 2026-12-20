@@ -40,8 +40,8 @@ jobs:
       - name: Measure callbacks with one checkpoint
         if: matrix.reactor == 'default' && github.event_name == 'pull_request' && github.head_ref == 'feat/from-thread-run'
         run: |
-          for trial in 1 2 3; do
-            for api in trio trior; do
+          for trial in 1 2 3 4; do
+            for api in trio trior trior trio; do
               .venv/bin/python benchmarks/bench_from_thread.py "$api" --async
             done
           done
