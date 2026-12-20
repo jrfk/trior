@@ -1,4 +1,4 @@
-# Trior — technical handoff (Stage 20)
+# Trior — technical handoff
 
 ## Background and goal
 
@@ -62,8 +62,8 @@ The native reactor releases the GIL on blocking waits, polls during continuous
 ready work after bounded task steps, and removes registrations on cancellation
 or close. Read/write waiters are separately tracked; generation tokens reject
 old events. Readiness is level-triggered. The scheduler currently treats I/O
-as parking and waking a task. epoll registration is currently added/removed for
-individual waits, a likely optimization opportunity.
+as parking and waking a task. Default epoll registers individual waits.
+Linux also supports opt-in registration reuse with `TRIOR_REACTOR=epoll-oneshot`.
 
 ## Verified scope and current limitations
 
@@ -164,7 +164,6 @@ PYO3_CROSS=1 PYO3_CROSS_PYTHON_VERSION=3.12 cargo check --locked --target aarch6
 
 ## Where to resume
 
-Stage 21 numeric TCP APIs are implemented. See ROADMAP.md for remaining performance
-acceptance criteria. Keep new code in the independent Trior runtime and verify
-equivalent completed work in comparisons. The fixed-rate workload provides a
-partial Stage 29 baseline. See [benchmark results](steady-state-results.md).
+Start with the [current priorities](ROADMAP.md#next-steps) and the
+[API inventory](api.md#implemented-apis). Verify behavior against Trio 0.35.0
+and compare equivalent completed work when measuring performance.
