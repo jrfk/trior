@@ -135,9 +135,13 @@ impl State {
     }
 
     fn effective_cancel(&self, id: usize) -> Option<usize> {
+        Self::cancel_for(&self.scopes, &self.task(id).scopes)
+    }
+
+    fn cancel_for(scopes: &HashMap<usize, Scope>, stack: &[usize]) -> Option<usize> {
         let mut selected = None;
-        for &scope in self.task(id).scopes.iter().rev() {
-            let entry = &self.scopes[&scope];
+        for &scope in stack.iter().rev() {
+            let entry = &scopes[&scope];
             if entry.cancelled {
                 selected = Some(scope);
             }
@@ -528,8 +532,8 @@ impl Runtime {
         self.state()?.spawn(py, coro, context, None, Vec::new())?;
         let mut steps = 0usize;
         loop {
+            let mut state = self.state()?;
             let next = {
-                let mut state = self.state()?;
                 if let Some(result) = state.root.take() {
                     return result;
                 }
@@ -545,13 +549,11 @@ impl Runtime {
             };
             let Some(id) = next else {
                 let deadline = {
-                    let state = self.state()?;
                     [state.timers.peek().map(|entry| entry.0.0),
                      state.deadlines.peek().map(|entry| entry.0.0)]
                         .into_iter().flatten().min()
                 };
                 {
-                    let mut state = self.state()?;
                     if !state.reactor.is_empty() {
                         let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
                         let reactor = &mut state.reactor;
@@ -570,18 +572,18 @@ impl Runtime {
             };
             steps = steps.saturating_add(1);
             let (coro, send, context_run, cancellation) = {
-                let mut state = self.state()?;
-                let join_group = state.task(id).join_group;
-                let cancellation = if state.task(id).shield_next {
+                let state = &mut *state;
+                let task = state.tasks.get_mut(&id).expect("task exists");
+                let join_group = task.join_group;
+                let cancellation = if task.shield_next {
                     None
-                } else if let Some(scope) = state.task(id).park_cancel {
+                } else if let Some(scope) = task.park_cancel {
                     Some(scope)
-                } else if state.task(id).started && join_group.is_none() {
-                    state.effective_cancel(id)
+                } else if task.started && join_group.is_none() {
+                    State::cancel_for(&state.scopes, &task.scopes)
                 } else {
                     None
                 };
-                let task = state.task_mut(id);
                 task.status = Status::Running;
                 task.started = true;
                 let coro = task.coro.clone_ref(py);
@@ -596,6 +598,7 @@ impl Runtime {
                 state.current = Some(id);
                 (coro, send, context_run, cancellation)
             };
+            drop(state);
             // Nursery joins are shielded until their children are finished.
             // A join is resumed normally, then the Python nursery propagates
             // the original exception or checks cancellation after cleanup.
