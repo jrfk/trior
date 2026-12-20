@@ -121,3 +121,29 @@ def test_callback_after_shutdown(api):
         assert done.wait(5)
     assert len(errors) == 1
     assert isinstance(errors[0], api.RunFinishedError)
+
+
+def test_worker_can_drop_but_not_use_runtime():
+    from trior._native import Runtime
+
+    # Even when the final reference dies off-loop (e.g. via cyclic GC),
+    # destruction must not trigger PyO3's unraisable exception hook.
+    errors = []
+    owners = [Runtime()]
+
+    def drop_runtime():
+        runtime = owners.pop()
+        with pytest.raises(RuntimeError, match="another thread"):
+            runtime.current_time()
+        del runtime
+
+    old_hook = sys.unraisablehook
+    try:
+        sys.unraisablehook = errors.append
+        thread = threading.Thread(target=drop_runtime)
+        thread.start()
+        thread.join()
+    finally:
+        sys.unraisablehook = old_hook
+    assert not owners
+    assert not errors

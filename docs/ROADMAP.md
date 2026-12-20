@@ -34,7 +34,7 @@ active at once.
 | 22 | Async forward and reverse DNS, hostname clients and listeners, Happy Eyeballs | Custom resolvers |
 | 23 | [Readiness overhead reduced](stage23-readiness.md). Linux registration reuse available via `TRIOR_REACTOR=epoll-oneshot` | Long-duration descriptor churn and idle CPU checks |
 | 24 | [Cancellation and deadline tests](../tests/test_runtime.py) cover selected cases | Timeout helpers, exception groups and resource cleanup |
-| 25 | [Worker calls](api.md#calling-a-blocking-function), [capacity limiting](../tests/test_capacity.py) [worker reuse](worker-reuse.md) and synchronous worker callbacks | Async worker callbacks and cooperative cancellation |
+| 25 | [Worker calls](api.md#calling-a-blocking-function), [capacity limiting](../tests/test_capacity.py), [worker reuse](worker-reuse.md) and synchronous worker callbacks | Async worker callbacks and cooperative cancellation |
 | 26 | [API inventory](api.md) and selected differential tests against Trio 0.35.0 | Map remaining gaps to upstream test cases and adapt relevant tests |
 | 27 | AnyIO investigation pending | Identify backend requirements and test supported scenarios |
 | 28 | TCP loopback benchmarks available | Benchmark complete HTTP applications |
