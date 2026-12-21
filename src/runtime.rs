@@ -129,10 +129,16 @@ pub(crate) fn check_cancelled(py: Python<'_>) -> PyResult<()> {
     Err(PyErr::from_value(cancelled))
 }
 
+struct WorkerCheck {
+    task: usize,
+    snapshot: Arc<AtomicUsize>,
+    in_callback: bool,
+}
+
 #[derive(Default)]
 struct State {
-    // Private worker wait scope -> (calling task, cancellation snapshot).
-    worker_checks: HashMap<usize, (usize, Arc<AtomicUsize>)>,
+    // Track delivery at the private worker wait scope.
+    worker_checks: HashMap<usize, WorkerCheck>,
     tasks: HashMap<usize, Task>,
     next_task: usize,
     scopes: HashMap<usize, Scope>,
@@ -225,10 +231,14 @@ impl State {
     }
 
     fn notify_cancelled_workers(&self) {
-        for (&wait, (task, snapshot)) in &self.worker_checks {
+        for (&wait, check) in &self.worker_checks {
+            if check.in_callback {
+                continue;
+            }
+            let snapshot = &check.snapshot;
             // Ignore the internal wait shield and any nested callback scope.
             // Nursery.start can change the prefix while the worker is running.
-            let stack = &self.task(*task).scopes;
+            let stack = &self.task(check.task).scopes;
             let end = stack.iter().position(|&id| id == wait).expect("active worker wait");
             // Trio keeps the first cancellation delivered to this job even
             // if the caller later enables a shield. Only the loop writes.
@@ -493,6 +503,28 @@ impl Runtime {
         Ok(self.state()?.scopes[&scope].cancelled)
     }
 
+    // While the host is running a callback, cancellation belongs to its
+    // checkpoints. Only publish what is still visible on return to the wait.
+    fn worker_callback(&self, wait: usize, active: bool) -> PyResult<()> {
+        let mut state = self.state()?;
+        let task = state.current()?;
+        let (last, outer) = state.task(task).scopes.split_last()
+            .ok_or_else(|| PyRuntimeError::new_err("missing worker wait scope"))?;
+        if *last != wait || !state.worker_checks.contains_key(&wait) {
+            return Err(PyRuntimeError::new_err("invalid worker wait scope"));
+        }
+        let cancelled = if active { None } else { State::cancel_for(&state.scopes, outer) };
+        let check = state.worker_checks.get_mut(&wait).unwrap();
+        check.in_callback = active;
+        if let Some(scope) = cancelled {
+            if check.snapshot.load(Ordering::Relaxed) == usize::MAX {
+                check.snapshot.store(scope, Ordering::Relaxed);
+            }
+        }
+        state.scopes.get_mut(&wait).unwrap().shield = !active;
+        Ok(())
+    }
+
     fn worker_cancellation(&self) -> PyResult<WorkerCancellation> {
         let mut state = self.state()?;
         let task = state.current()?;
@@ -501,7 +533,9 @@ impl Runtime {
         let wait = *wait;
         let cancelled = State::cancel_for(&state.scopes, outer);
         let scope = Arc::new(AtomicUsize::new(cancelled.unwrap_or(usize::MAX)));
-        state.worker_checks.insert(wait, (task, Arc::clone(&scope)));
+        state.worker_checks.insert(wait, WorkerCheck {
+            task, snapshot: Arc::clone(&scope), in_callback: false,
+        });
         Ok(WorkerCancellation { scope })
     }
 

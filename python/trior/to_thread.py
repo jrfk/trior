@@ -157,7 +157,6 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
             limiter.release_on_behalf_of(borrower)
             raise
 
-
         if abandon:
             done, released = Event(), Future()
             state.watchers.start_soon(

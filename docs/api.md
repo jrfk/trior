@@ -232,7 +232,8 @@ async def main(items, handle):
 ```
 
 The default wait for the worker is shielded, but the worker can still see
-caller cancellation. Application shields and deadlines apply. Once the worker receives a cancellation,
+caller cancellation. Application shields and deadlines apply. A cancellation hidden by a shield before a host callback returns does not
+reach the waiting worker. Once the worker receives a cancellation,
 re-enabling a shield does not retract it for that job. With
 `abandon_on_cancel=True`, the worker can still check after its caller
 has stopped waiting. Checks do not interrupt a blocking call or yield to

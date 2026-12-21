@@ -42,6 +42,8 @@ class _Bridge:
 
     async def dispatch(self, reader, wait_scope):
         context, fn, args, result, is_async = self.request
+        if wait_scope is not None:
+            wait_scope._runtime.worker_callback(wait_scope._id, True)
         try:
             # Preserve application context from the worker but restore loop
             # state exclusively inside this copy, even when the callback fails.
@@ -52,7 +54,7 @@ class _Bridge:
                 var = sniffio.current_async_library_cvar
                 context.run(var.set, var.get(None))
             if is_async:
-                await _dispatch_async(context, fn, args, result, wait_scope)
+                await _dispatch_async(context, fn, args, result)
             else:
                 value = context.run(fn, *args)
                 if inspect.iscoroutine(value):
@@ -64,6 +66,9 @@ class _Bridge:
                 result.set_exception(exc)
             else:
                 raise
+        finally:
+            if wait_scope is not None:
+                wait_scope._runtime.worker_callback(wait_scope._id, False)
         reader.sendall(b"!")
 
 
@@ -80,11 +85,9 @@ async def _invoke(fn, args, result):
 
 
 @types.coroutine
-def _dispatch_async(context, fn, args, result, wait_scope):
+def _dispatch_async(context, fn, args, result):
     # Forward scheduler traps in the host task. Each resume, including
     # cancellation, must enter the worker's context and leave it on yield.
-    if wait_scope is not None:
-        wait_scope.shield = False
     coro = _invoke(fn, args, result)
     try:
         trap = context.run(coro.send, None)
@@ -100,9 +103,6 @@ def _dispatch_async(context, fn, args, result, wait_scope):
                 trap = context.run(coro.send, value)
     except StopIteration:
         return
-    finally:
-        if wait_scope is not None:
-            wait_scope.shield = True
 
 
 def _current_bridge():
