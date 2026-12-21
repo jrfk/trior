@@ -534,6 +534,7 @@ class _ThreadState:
         self.default_limiter = None
         self.dns_limiter = None
         self.pool = None
+        self.trio_token = None
 
 
 async def _run_with_watchers(coro):
@@ -549,6 +550,8 @@ async def _run_with_watchers(coro):
             state.watchers.cancel_scope.cancel()
             await state.watchers.__aexit__(None, None, None)
     finally:
+        if state.trio_token is not None:
+            state.trio_token._close()
         if state.pool is not None:
             state.pool.close()
         _thread_state.reset(token)
