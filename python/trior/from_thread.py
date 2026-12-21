@@ -7,7 +7,7 @@ import threading
 import types
 from concurrent.futures import Future
 
-from ._runtime import Cancelled, _runtime, _thread_state, open_nursery
+from ._runtime import _runtime, _thread_state
 
 _worker = threading.local()
 
@@ -77,22 +77,29 @@ async def _invoke(fn, args, result):
         result.set_result(value)
 
 
-async def _dispatch_async(context, fn, args, result, wait_scope):
-    # Shield the wait for a non-abandonable worker, not its async callback.
-    # Spawn under the copied context so it survives every suspension.
-    shielded = wait_scope is not None and wait_scope.shield
-    if shielded:
+@types.coroutine
+def _dispatch_async(context, fn, args, result, wait_scope):
+    # Forward scheduler traps in the host task. Each resume, including
+    # cancellation, must enter the worker's context and leave it on yield.
+    if wait_scope is not None:
         wait_scope.shield = False
+    coro = _invoke(fn, args, result)
     try:
-        async with open_nursery() as nursery:
-            context.run(nursery.start_soon, _invoke, fn, args, result)
-    except Cancelled:
-        # Nursery exit rechecks outer cancellation after joining the child.
-        # Deliver the child's actual outcome to the waiting worker first.
-        if not result.done():
-            raise
+        trap = context.run(coro.send, None)
+        while True:
+            try:
+                value = yield trap
+            except GeneratorExit:
+                context.run(coro.close)
+                raise
+            except BaseException as exc:
+                trap = context.run(coro.throw, exc)
+            else:
+                trap = context.run(coro.send, value)
+    except StopIteration:
+        return
     finally:
-        if shielded:
+        if wait_scope is not None:
             wait_scope.shield = True
 
 
@@ -103,11 +110,11 @@ def _current_bridge():
     return bridge
 
 
-def run_sync(sync_fn, *args):
-    """Run sync_fn(*args) on the loop thread and block until it returns."""
-    return _current_bridge().call(sync_fn, args, is_async=False)
+def run_sync(fn, *args):
+    """Run fn(*args) on the loop thread and block until it returns."""
+    return _current_bridge().call(fn, args, is_async=False)
 
 
-def run(async_fn, *args):
-    """Wait in a Trior worker for async_fn(*args) on its originating loop."""
-    return _current_bridge().call(async_fn, args, is_async=True)
+def run(afn, *args):
+    """Wait in a Trior worker for afn(*args) on its originating loop."""
+    return _current_bridge().call(afn, args, is_async=True)

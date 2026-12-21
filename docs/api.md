@@ -180,8 +180,8 @@ async def main():
 trior.run(main)
 ```
 
-Synchronous callbacks run in the waiting task (or its cleanup watcher after abandonment).
-Do not depend on task identity or block the loop. An abandoned worker calling
+By default, callbacks reuse the waiting task. With `abandon_on_cancel=True`,
+a separate watcher runs callbacks from the outset. Do not block the loop. An abandoned worker calling
 back after shutdown gets `RunFinishedError`. Calls outside Trior workers
 raise `RuntimeError`. Explicit tokens for external threads are pending.
 
@@ -204,7 +204,7 @@ def worker():
 assert trior.run(trior.to_thread.run_sync, worker) == 42
 ```
 
-Trior runs the coroutine in a child task using a copy of the worker's context.
+Trior runs the coroutine using a copy of the worker's context.
 The worker receives its result or exception directly. Cancellation can reach
 the callback at a checkpoint even when the worker wait is shielded by default.
 Do not rely on task identity. A worker still holds its capacity token during
