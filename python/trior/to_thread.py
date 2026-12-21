@@ -8,8 +8,9 @@ import threading
 from concurrent.futures import Future
 
 from . import lowlevel
+from .from_thread import _Bridge, _worker
 from ._capacity import CapacityLimiter
-from ._runtime import Cancelled, CancelScope, _runtime, _thread_state
+from ._runtime import Event, CancelScope, _runtime, _thread_state
 
 
 def _state():
@@ -27,11 +28,15 @@ def current_default_thread_limiter():
     return state.default_limiter
 
 
-def _work(thread, default_name, name, writer, future, context, function, args):
-    with writer:
+def _work(thread, default_name, name, bridge, future, context, function, args):
+    with bridge.writer:
         try:
             thread.name = default_name if name is None else name
-            value = context.run(function, *args)
+            _worker.bridge = bridge
+            try:
+                value = context.run(function, *args)
+            finally:
+                del _worker.bridge
             if inspect.iscoroutine(value):
                 value.close()
                 raise TypeError("run_sync expected a synchronous function")
@@ -87,15 +92,31 @@ class _WorkerPool:
         self.idle.clear()
 
 
-async def _finish_abandoned(reader, limiter, borrower, pool, jobs):
-    with reader:
+async def _wait_for_worker(reader, bridge):
+    while True:
         await lowlevel.wait_readable(reader)
-        pool.recycle(jobs)
-        try:
-            limiter.release_on_behalf_of(borrower)
-        except BaseException:
-            # An abandoned call no longer has a task to receive this outcome.
-            pass
+        if bridge.request is None:
+            # Normal completion needs no extra syscall. Only the worker can
+            # signal readiness, and a request stays live until acknowledged.
+            return
+        if not reader.recv(1):
+            return
+        bridge.dispatch(reader)
+
+
+async def _watch_worker(reader, bridge, limiter, borrower, pool, jobs, done, released):
+    # Own the socket from submission through completion. The host can leave
+    # at any checkpoint without transferring an in-flight callback.
+    with reader:
+        await _wait_for_worker(reader, bridge)
+    pool.recycle(jobs)
+    try:
+        limiter.release_on_behalf_of(borrower)
+    except BaseException as exc:
+        released.set_exception(exc)
+    else:
+        released.set_result(None)
+    done.set()
 
 
 async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, limiter=None):
@@ -115,33 +136,39 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
     borrower = object()
     future = Future()
     await limiter.acquire_on_behalf_of(borrower)
-    try:
-        reader, writer = socket.socketpair()
+    with CancelScope(shield=not abandon) as wait_scope:
         try:
-            if state.pool is None:
-                state.pool = _WorkerPool()
-            name = str(thread_name) if thread_name else None
-            jobs = state.pool.submit((name, writer, future, context, sync_fn, args))
+            reader, writer = socket.socketpair()
+            try:
+                if state.pool is None:
+                    state.pool = _WorkerPool()
+                name = str(thread_name) if thread_name else None
+                reader.setblocking(False)
+                writer.setblocking(True)
+                bridge = _Bridge(writer)
+                jobs = state.pool.submit((name, bridge, future, context, sync_fn, args))
+            except BaseException:
+                reader.close()
+                writer.close()
+                raise
         except BaseException:
-            reader.close()
-            writer.close()
-            raise
-    except BaseException:
-        limiter.release_on_behalf_of(borrower)
-        raise
-
-    try:
-        with CancelScope(shield=not abandon):
-            await lowlevel.wait_readable(reader)
-    except Cancelled:
-        # Transfer ownership of the reader and token to the run. Shutdown
-        # cancels this watcher without joining an abandoned worker.
-        state.watchers.start_soon(_finish_abandoned, reader, limiter, borrower, state.pool, jobs)
-        raise
-    else:
-        reader.close()
-        state.pool.recycle(jobs)
-        try:
-            return future.result()
-        finally:
             limiter.release_on_behalf_of(borrower)
+            raise
+
+        if abandon:
+            done, released = Event(), Future()
+            state.watchers.start_soon(
+                _watch_worker, reader, bridge, limiter, borrower, state.pool, jobs, done, released
+            )
+            await done.wait()
+            released.result()
+            return future.result()
+
+        await _wait_for_worker(reader, bridge)
+
+    reader.close()
+    state.pool.recycle(jobs)
+    try:
+        return future.result()
+    finally:
+        limiter.release_on_behalf_of(borrower)

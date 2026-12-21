@@ -6,12 +6,13 @@ active at once.
 
 ## Next steps
 
-1. **Call back into the loop from a worker (Stage 25).** Start with
-   `from_thread.run_sync()` from a `to_thread.run_sync()` worker. Then add
+1. **Call back into the loop from a worker (Stage 25).** The synchronous
+   [worker callback](api.md#calling-back-into-the-loop) is on main. Next add
    `from_thread.run()` for async callbacks and `from_thread.check_cancelled()`
    for cooperative cancellation. Verify loop-thread execution, return values,
    exceptions, context variables, worker reuse and shutdown against Trio.
-   Measure idle CPU and round-trip latency with no other timers or I/O.
+   Extend the [idle CPU and latency measurements](worker-callbacks.md)
+   to asynchronous callbacks.
 2. **Expand cancellation coverage (Stages 24 and 26).** Exercise cancellation
    during nursery startup, simultaneous readiness and cancellation, nested
    exception groups and cleanup. Add deadline helpers with differential tests
@@ -34,7 +35,7 @@ active at once.
 | 22 | Async forward and reverse DNS, hostname clients and listeners, Happy Eyeballs | Custom resolvers |
 | 23 | [Readiness overhead reduced](stage23-readiness.md). Linux registration reuse available via `TRIOR_REACTOR=epoll-oneshot` | Long-duration descriptor churn and idle CPU checks |
 | 24 | [Cancellation and deadline tests](../tests/test_runtime.py) cover selected cases | Timeout helpers, exception groups and resource cleanup |
-| 25 | [Worker calls](api.md#calling-a-blocking-function), [capacity limiting](../tests/test_capacity.py) and [worker reuse](worker-reuse.md) | Worker-to-loop calls and cooperative cancellation |
+| 25 | [Worker calls](api.md#calling-a-blocking-function), [capacity limiting](../tests/test_capacity.py), [worker reuse](worker-reuse.md) and synchronous worker callbacks | Async worker callbacks and cooperative cancellation |
 | 26 | [API inventory](api.md) and selected differential tests against Trio 0.35.0 | Map remaining gaps to upstream test cases and adapt relevant tests |
 | 27 | AnyIO investigation pending | Identify backend requirements and test supported scenarios |
 | 28 | TCP loopback benchmarks available | Benchmark complete HTTP applications |

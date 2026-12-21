@@ -2,7 +2,8 @@ use pyo3::exceptions::{PyRuntimeError, PyStopIteration, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyList};
 use crate::reactor::Reactor;
-use std::cell::RefCell;
+use std::sync::{Mutex, MutexGuard};
+use std::thread::{self, ThreadId};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -134,9 +135,13 @@ impl State {
     }
 
     fn effective_cancel(&self, id: usize) -> Option<usize> {
+        Self::cancel_for(&self.scopes, &self.task(id).scopes)
+    }
+
+    fn cancel_for(scopes: &HashMap<usize, Scope>, stack: &[usize]) -> Option<usize> {
         let mut selected = None;
-        for &scope in self.task(id).scopes.iter().rev() {
-            let entry = &self.scopes[&scope];
+        for &scope in stack.iter().rev() {
+            let entry = &scopes[&scope];
             if entry.cancelled {
                 selected = Some(scope);
             }
@@ -272,13 +277,28 @@ impl State {
     }
 }
 
-#[pyclass(unsendable)]
+// A traceback cycle can release the last Python reference in a worker's GC.
+// Permit destruction there while keeping all scheduler operations loop-local.
+#[pyclass]
 pub(crate) struct Runtime {
-    state: RefCell<State>,
+    state: Mutex<State>,
+    owner: ThreadId,
     origin: Instant,
 }
 
 impl Runtime {
+    fn check_owner(&self) -> PyResult<()> {
+        if self.owner != thread::current().id() {
+            return Err(PyRuntimeError::new_err("runtime belongs to another thread"));
+        }
+        Ok(())
+    }
+
+    fn state(&self) -> PyResult<MutexGuard<'_, State>> {
+        self.check_owner()?;
+        self.state.try_lock().map_err(|_| PyRuntimeError::new_err("runtime is busy"))
+    }
+
     fn deadline_instant(&self, deadline: f64) -> PyResult<Option<Instant>> {
         if deadline.is_nan() {
             return Err(PyValueError::new_err("deadline must not be NaN"));
@@ -300,29 +320,30 @@ impl Runtime {
 impl Runtime {
     #[new]
     fn new() -> Self {
-        Self { state: RefCell::new(State::default()), origin: Instant::now() }
+        Self { state: Mutex::default(), owner: thread::current().id(), origin: Instant::now() }
     }
 
-    fn current_time(&self) -> f64 {
-        self.origin.elapsed().as_secs_f64()
+    fn current_time(&self) -> PyResult<f64> {
+        self.check_owner()?;
+        Ok(self.origin.elapsed().as_secs_f64())
     }
 
     fn current_task_id(&self) -> PyResult<usize> {
-        self.state.borrow().current()
+        self.state()?.current()
     }
 
-    fn wake_parked(&self, id: usize) -> bool {
-        let mut state = self.state.borrow_mut();
+    fn wake_parked(&self, id: usize) -> PyResult<bool> {
+        let mut state = self.state()?;
         if !state.tasks.get(&id).is_some_and(|task| task.status == Status::Parked) {
-            return false;
+            return Ok(false);
         }
         state.task_mut(id).shield_next = true;
         state.enqueue(id);
-        true
+        Ok(true)
     }
 
     fn register_io(&self, fd: i32, write: bool) -> PyResult<bool> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state()?;
         let id = state.current()?;
         if state.reactor.register(fd, write, id)? {
             state.task_mut(id).io_wait = Some((fd, write));
@@ -334,31 +355,32 @@ impl Runtime {
     }
 
     fn unregister_io(&self) -> PyResult<()> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state()?;
         let id = state.current()?;
         state.clear_io(id);
         Ok(())
     }
 
     fn io_closed(&self) -> PyResult<bool> {
-        let state = self.state.borrow();
+        let state = self.state()?;
         Ok(state.task(state.current()?).io_closed)
     }
 
-    fn notify_closing(&self, fd: i32) {
-        let mut state = self.state.borrow_mut();
+    fn notify_closing(&self, fd: i32) -> PyResult<()> {
+        let mut state = self.state()?;
         let ready = state.reactor.close(fd).into_iter().map(|id| (id, true)).collect();
         state.deliver_io(ready);
+        Ok(())
     }
 
-    fn resource_counts(&self) -> (usize, usize, usize, usize) {
-        let state = self.state.borrow();
-        (state.tasks.len(), state.scopes.len(), state.timers.len(), state.deadlines.len())
+    fn resource_counts(&self) -> PyResult<(usize, usize, usize, usize)> {
+        let state = self.state()?;
+        Ok((state.tasks.len(), state.scopes.len(), state.timers.len(), state.deadlines.len()))
     }
 
     fn open_scope(&self, shield: bool, deadline: f64) -> PyResult<usize> {
         let deadline = self.deadline_instant(deadline)?;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state()?;
         let task = state.current()?;
         let scope = state.next_scope;
         state.next_scope += 1;
@@ -372,20 +394,21 @@ impl Runtime {
 
     fn set_deadline(&self, scope: usize, deadline: f64) -> PyResult<()> {
         let deadline = self.deadline_instant(deadline)?;
-        self.state.borrow_mut().set_deadline(scope, deadline);
+        self.state()?.set_deadline(scope, deadline);
         Ok(())
     }
 
-    fn set_shield(&self, scope: usize, shield: bool) {
-        let mut state = self.state.borrow_mut();
+    fn set_shield(&self, scope: usize, shield: bool) -> PyResult<()> {
+        let mut state = self.state()?;
         state.scopes.get_mut(&scope).unwrap().shield = shield;
         if !shield {
             state.wake_cancelled();
         }
+        Ok(())
     }
 
     fn close_scope(&self, scope: usize) -> PyResult<bool> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state()?;
         let task = state.current()?;
         if state.task(task).scopes.last() != Some(&scope) || state.scopes[&scope].children != 0 {
             return Err(PyRuntimeError::new_err("scope closed out of order"));
@@ -399,21 +422,22 @@ impl Runtime {
         Ok(cancelled)
     }
 
-    fn cancel(&self, scope: usize) {
-        self.state.borrow_mut().cancel(scope);
+    fn cancel(&self, scope: usize) -> PyResult<()> {
+        self.state()?.cancel(scope);
+        Ok(())
     }
 
-    fn cancelled(&self, scope: usize) -> bool {
-        self.state.borrow().scopes[&scope].cancelled
+    fn cancelled(&self, scope: usize) -> PyResult<bool> {
+        Ok(self.state()?.scopes[&scope].cancelled)
     }
 
     fn is_cancelled(&self) -> PyResult<bool> {
-        let state = self.state.borrow();
+        let state = self.state()?;
         Ok(state.effective_cancel(state.current()?).is_some())
     }
 
     fn spawn(&self, py: Python<'_>, group: usize, coro: Py<PyAny>, context: Py<PyAny>) -> PyResult<()> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state()?;
         let task = state.current()?;
         let mut scopes = state.task(task).scopes.clone();
         let end = scopes.iter().position(|&id| id == group)
@@ -423,7 +447,7 @@ impl Runtime {
     }
 
     fn begin_start(&self, source: usize, target: usize) -> PyResult<()> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state()?;
         let current = state.current()?;
         if !state.task(current).scopes.contains(&target) {
             return Err(PyRuntimeError::new_err("target nursery is not an ancestor"));
@@ -435,7 +459,7 @@ impl Runtime {
     // Move the provisional start() nursery's child subtree to its final nursery.
     // The starter retains its own scope stack; descendants retain inner scopes.
     fn finish_start(&self, source: usize, target: usize, starter: usize) -> PyResult<bool> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state()?;
         let parent = state.tasks.get(&starter)
             .ok_or_else(|| PyRuntimeError::new_err("starter no longer active"))?;
         let end = parent.scopes.iter().position(|&scope| scope == target)
@@ -500,16 +524,16 @@ impl Runtime {
     }
 
     fn errors(&self, py: Python<'_>, group: usize) -> PyResult<Py<PyAny>> {
-        let errors = std::mem::take(&mut self.state.borrow_mut().scopes.get_mut(&group).unwrap().errors);
+        let errors = std::mem::take(&mut self.state()?.scopes.get_mut(&group).unwrap().errors);
         Ok(PyList::new(py, errors)?.into_any().unbind())
     }
 
     fn run(&self, py: Python<'_>, coro: Py<PyAny>, context: Py<PyAny>, cancelled: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-        self.state.borrow_mut().spawn(py, coro, context, None, Vec::new())?;
+        self.state()?.spawn(py, coro, context, None, Vec::new())?;
         let mut steps = 0usize;
         loop {
+            let mut state = self.state()?;
             let next = {
-                let mut state = self.state.borrow_mut();
                 if let Some(result) = state.root.take() {
                     return result;
                 }
@@ -525,13 +549,11 @@ impl Runtime {
             };
             let Some(id) = next else {
                 let deadline = {
-                    let state = self.state.borrow();
                     [state.timers.peek().map(|entry| entry.0.0),
                      state.deadlines.peek().map(|entry| entry.0.0)]
                         .into_iter().flatten().min()
                 };
                 {
-                    let mut state = self.state.borrow_mut();
                     if !state.reactor.is_empty() {
                         let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
                         let reactor = &mut state.reactor;
@@ -550,18 +572,18 @@ impl Runtime {
             };
             steps = steps.saturating_add(1);
             let (coro, send, context_run, cancellation) = {
-                let mut state = self.state.borrow_mut();
-                let join_group = state.task(id).join_group;
-                let cancellation = if state.task(id).shield_next {
+                let state = &mut *state;
+                let task = state.tasks.get_mut(&id).expect("task exists");
+                let join_group = task.join_group;
+                let cancellation = if task.shield_next {
                     None
-                } else if let Some(scope) = state.task(id).park_cancel {
+                } else if let Some(scope) = task.park_cancel {
                     Some(scope)
-                } else if state.task(id).started && join_group.is_none() {
-                    state.effective_cancel(id)
+                } else if task.started && join_group.is_none() {
+                    State::cancel_for(&state.scopes, &task.scopes)
                 } else {
                     None
                 };
-                let task = state.task_mut(id);
                 task.status = Status::Running;
                 task.started = true;
                 let coro = task.coro.clone_ref(py);
@@ -576,6 +598,7 @@ impl Runtime {
                 state.current = Some(id);
                 (coro, send, context_run, cancellation)
             };
+            drop(state);
             // Nursery joins are shielded until their children are finished.
             // A join is resumed normally, then the Python nursery propagates
             // the original exception or checks cancellation after cleanup.
@@ -587,7 +610,7 @@ impl Runtime {
             } else {
                 context_run.call1((send, py.None()))
             };
-            let mut state = self.state.borrow_mut();
+            let mut state = self.state()?;
             state.current = None;
             match result {
                 Ok(value) => {

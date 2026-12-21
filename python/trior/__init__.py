@@ -33,7 +33,9 @@ __all__ = [
     "sleep_until",
 ]
 
-from . import lowlevel, socket, to_thread
+from . import from_thread, lowlevel, socket, to_thread
+from .from_thread import RunFinishedError
+__all__ += ["from_thread", "RunFinishedError"]
 from ._capacity import CapacityLimiter, CapacityLimiterStatistics
 from .lowlevel import BusyResourceError
 __all__ += ["BusyResourceError", "CapacityLimiter", "CapacityLimiterStatistics", "lowlevel", "socket", "to_thread"]
