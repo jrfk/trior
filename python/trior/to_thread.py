@@ -34,8 +34,10 @@ def _work(thread, default_name, name, bridge, future, context, function, args):
             thread.name = default_name if name is None else name
             _worker.bridge = bridge
             try:
+                bridge.cancellation.attach()
                 value = context.run(function, *args)
             finally:
+                bridge.cancellation.clear()
                 del _worker.bridge
             if inspect.iscoroutine(value):
                 value.close()
@@ -145,7 +147,7 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
                 name = str(thread_name) if thread_name else None
                 reader.setblocking(False)
                 writer.setblocking(True)
-                bridge = _Bridge(writer)
+                bridge = _Bridge(writer, _runtime.get().worker_cancellation())
                 jobs = state.pool.submit((name, bridge, future, context, sync_fn, args))
             except BaseException:
                 reader.close()

@@ -2,7 +2,8 @@ use pyo3::exceptions::{PyRuntimeError, PyStopIteration, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyList};
 use crate::reactor::Reactor;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, ThreadId};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
@@ -89,8 +90,55 @@ struct Scope {
     errors: Vec<Py<PyAny>>,
 }
 
+// Only the loop resolves scope ancestry. The worker reads one scope id
+// without touching scheduler state, even while the loop is blocked in I/O.
+#[pyclass(frozen)]
+struct WorkerCancellation {
+    scope: Arc<AtomicUsize>,
+}
+
+thread_local! {
+    static WORKER_CANCEL: std::cell::RefCell<Option<Arc<AtomicUsize>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[pymethods]
+impl WorkerCancellation {
+    fn attach(&self) {
+        WORKER_CANCEL.set(Some(Arc::clone(&self.scope)));
+    }
+
+    fn clear(&self) {
+        WORKER_CANCEL.set(None);
+    }
+}
+
+/// Raise Cancelled if the task that started this worker was cancelled.
+#[pyfunction]
+pub(crate) fn check_cancelled(py: Python<'_>) -> PyResult<()> {
+    let id = WORKER_CANCEL.with_borrow(|slot| -> PyResult<usize> {
+        let scope = slot.as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("expected a Trior worker thread"))?;
+        Ok(scope.load(Ordering::Relaxed))
+    })?;
+    if id == usize::MAX {
+        return Ok(());
+    }
+    // Construct the Python exception only after releasing the TLS borrow.
+    let cancelled = py.import("trior")?.getattr("Cancelled")?.call1((id,))?;
+    Err(PyErr::from_value(cancelled))
+}
+
+struct WorkerCheck {
+    task: usize,
+    snapshot: Arc<AtomicUsize>,
+    in_callback: bool,
+}
+
 #[derive(Default)]
 struct State {
+    // Track delivery at the private worker wait scope.
+    worker_checks: HashMap<usize, WorkerCheck>,
     tasks: HashMap<usize, Task>,
     next_task: usize,
     scopes: HashMap<usize, Scope>,
@@ -182,7 +230,28 @@ impl State {
         self.wake_cancelled();
     }
 
+    fn notify_cancelled_workers(&self) {
+        for (&wait, check) in &self.worker_checks {
+            if check.in_callback {
+                continue;
+            }
+            let snapshot = &check.snapshot;
+            // Ignore the internal wait shield and any nested callback scope.
+            // Nursery.start can change the prefix while the worker is running.
+            let stack = &self.task(check.task).scopes;
+            let end = stack.iter().position(|&id| id == wait).expect("active worker wait");
+            // Trio keeps the first cancellation delivered to this job even
+            // if the caller later enables a shield. Only the loop writes.
+            if snapshot.load(Ordering::Relaxed) == usize::MAX {
+                if let Some(scope) = Self::cancel_for(&self.scopes, &stack[..end]) {
+                    snapshot.store(scope, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
     fn wake_cancelled(&mut self) {
+        self.notify_cancelled_workers();
         let cancelled: Vec<_> = self.tasks.iter()
             .filter(|(_, task)| matches!(task.status, Status::Sleeping | Status::Parked))
             .filter_map(|(&id, _)| self.effective_cancel(id).map(|scope| (id, scope)))
@@ -413,6 +482,9 @@ impl Runtime {
         if state.task(task).scopes.last() != Some(&scope) || state.scopes[&scope].children != 0 {
             return Err(PyRuntimeError::new_err("scope closed out of order"));
         }
+        if !state.worker_checks.is_empty() {
+            state.worker_checks.remove(&scope);
+        }
         state.task_mut(task).scopes.pop();
         state.startup_members.remove(&scope);
         let entry = state.scopes.remove(&scope).unwrap();
@@ -429,6 +501,42 @@ impl Runtime {
 
     fn cancelled(&self, scope: usize) -> PyResult<bool> {
         Ok(self.state()?.scopes[&scope].cancelled)
+    }
+
+    // While the host is running a callback, cancellation belongs to its
+    // checkpoints. Only publish what is still visible on return to the wait.
+    fn worker_callback(&self, wait: usize, active: bool) -> PyResult<()> {
+        let mut state = self.state()?;
+        let task = state.current()?;
+        let (last, outer) = state.task(task).scopes.split_last()
+            .ok_or_else(|| PyRuntimeError::new_err("missing worker wait scope"))?;
+        if *last != wait || !state.worker_checks.contains_key(&wait) {
+            return Err(PyRuntimeError::new_err("invalid worker wait scope"));
+        }
+        let cancelled = if active { None } else { State::cancel_for(&state.scopes, outer) };
+        let check = state.worker_checks.get_mut(&wait).unwrap();
+        check.in_callback = active;
+        if let Some(scope) = cancelled {
+            if check.snapshot.load(Ordering::Relaxed) == usize::MAX {
+                check.snapshot.store(scope, Ordering::Relaxed);
+            }
+        }
+        state.scopes.get_mut(&wait).unwrap().shield = !active;
+        Ok(())
+    }
+
+    fn worker_cancellation(&self) -> PyResult<WorkerCancellation> {
+        let mut state = self.state()?;
+        let task = state.current()?;
+        let (wait, outer) = state.task(task).scopes.split_last()
+            .ok_or_else(|| PyRuntimeError::new_err("missing worker wait scope"))?;
+        let wait = *wait;
+        let cancelled = State::cancel_for(&state.scopes, outer);
+        let scope = Arc::new(AtomicUsize::new(cancelled.unwrap_or(usize::MAX)));
+        state.worker_checks.insert(wait, WorkerCheck {
+            task, snapshot: Arc::clone(&scope), in_callback: false,
+        });
+        Ok(WorkerCancellation { scope })
     }
 
     fn is_cancelled(&self) -> PyResult<bool> {
@@ -508,6 +616,7 @@ impl Runtime {
         if let Some(waiter) = waiter {
             state.enqueue(waiter);
         }
+        state.notify_cancelled_workers();
         // Only this transferred subtree could have gained cancellation.
         for id in ids {
             if matches!(state.task(id).status, Status::Sleeping | Status::Parked) {
