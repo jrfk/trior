@@ -1,4 +1,5 @@
 import contextvars
+import select
 import subprocess
 import sys
 import textwrap
@@ -112,7 +113,6 @@ def test_queued_call_at_shutdown():
         token = trior.lowlevel.current_trio_token()
         future = pool.submit(trior.from_thread.run_sync, int, trio_token=token)
         # Confirm admission without giving the loop a chance to dispatch.
-        import select
         assert select.select([token._reader], [], [], 3)[0]
         return future
 
@@ -120,3 +120,29 @@ def test_queued_call_at_shutdown():
         future = trior.run(main)
         with pytest.raises(trior.RunFinishedError):
             future.result(timeout=3)
+
+
+def test_worker_can_supply_explicit_token(api):
+    async def fail():
+        await api.lowlevel.checkpoint()
+        raise ValueError("from callback")
+
+    def worker(token):
+        with pytest.raises(ValueError, match="from callback"):
+            api.from_thread.run(fail, trio_token=token)
+        assert api.from_thread.run_sync(int, "42", trio_token=token) == 42
+        assert api.from_thread.run_sync(int, "7") == 7
+
+    async def main():
+        await api.to_thread.run_sync(worker, api.lowlevel.current_trio_token())
+
+    api.run(main)
+
+
+def test_closed_tokens_release_sockets():
+    async def main():
+        return trior.lowlevel.current_trio_token()
+
+    tokens = [trior.run(main) for _ in range(20)]
+    for token in tokens:
+        assert token._reader.fileno() == token._writer.fileno() == -1

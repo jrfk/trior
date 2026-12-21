@@ -6,10 +6,11 @@ active at once.
 
 ## Next steps
 
-1. **External threads (Stage 25).** Define explicit thread token support
-   for callbacks from threads outside the worker pool. Exercise admission,
-   shutdown races, context isolation and use of a token after its run ends.
-   Retain the [worker callback measurements](worker-callbacks.md) and
+1. **External threads (Stage 25).** Follow up on [explicit tokens](api.md#external-threads)
+   with nonblocking `TrioToken.run_sync_soon()`, idempotent submissions,
+   callback failure handling and shutdown ordering.
+   See [external thread measurements](external-threads.md),
+   [worker callback measurements](worker-callbacks.md) and
    [worker cancellation benchmark](worker-cancellation.md) as baselines.
 2. **Expand cancellation coverage (Stages 24 and 26).** Exercise cancellation
    during nursery startup, simultaneous readiness and cancellation, nested
@@ -33,7 +34,7 @@ active at once.
 | 22 | Async forward and reverse DNS, hostname clients and listeners, Happy Eyeballs | Custom resolvers |
 | 23 | [Readiness overhead reduced](stage23-readiness.md). Linux registration reuse available via `TRIOR_REACTOR=epoll-oneshot` | Long-duration descriptor churn and idle CPU checks |
 | 24 | [Cancellation and deadline tests](../tests/test_runtime.py) cover selected cases | Timeout helpers, exception groups and resource cleanup |
-| 25 | [Worker calls](api.md#calling-a-blocking-function), [capacity limiting](../tests/test_capacity.py), [worker reuse](worker-reuse.md), sync/async worker callbacks and [cooperative cancellation](api.md#checking-for-cancellation-in-a-worker) | External thread tokens |
+| 25 | [Worker calls](api.md#calling-a-blocking-function), [capacity limiting](../tests/test_capacity.py), [worker reuse](worker-reuse.md), sync/async worker callbacks and [cooperative cancellation](api.md#checking-for-cancellation-in-a-worker), [external thread callbacks](api.md#external-threads) | Nonblocking token submissions |
 | 26 | [API inventory](api.md) and selected differential tests against Trio 0.35.0 | Map remaining gaps to upstream test cases and adapt relevant tests |
 | 27 | AnyIO investigation pending | Identify backend requirements and test supported scenarios |
 | 28 | TCP loopback benchmarks available | Benchmark complete HTTP applications |
