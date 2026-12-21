@@ -89,8 +89,8 @@ CPython 3.15 and free-threaded Python remain unverified.
 | Numeric TCP connect, SocketStream, SocketListener | Implemented for connected streams and preconfigured listening sockets |
 | open_tcp_listeners | Hostname, numeric IP and wildcard hosts |
 | open_tcp_stream | Hostname or numeric destination, staggered Happy Eyeballs, optional numeric source IP |
-| Blocking worker calls | `to_thread.run_sync`, per-run default limiter, synchronous `from_thread.run_sync` callbacks via the worker socket |
-| Custom DNS resolvers, async from_thread callbacks, guest mode, instrumentation | Not implemented |
+| Blocking worker calls | `to_thread.run_sync`, per-run default limiter, `from_thread.run_sync` and `from_thread.run` callbacks via the worker socket |
+| Custom DNS resolvers, explicit thread tokens, guest mode, instrumentation | Not implemented |
 | AnyIO, full upstream suite, production cleanup | Not verified |
 
 Full API parity, full cancellation/exception semantics, FD duplication and

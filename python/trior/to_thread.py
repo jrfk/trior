@@ -92,7 +92,7 @@ class _WorkerPool:
         self.idle.clear()
 
 
-async def _wait_for_worker(reader, bridge):
+async def _wait_for_worker(reader, bridge, wait_scope=None):
     while True:
         await lowlevel.wait_readable(reader)
         if bridge.request is None:
@@ -101,7 +101,7 @@ async def _wait_for_worker(reader, bridge):
             return
         if not reader.recv(1):
             return
-        bridge.dispatch(reader)
+        await bridge.dispatch(reader, wait_scope)
 
 
 async def _watch_worker(reader, bridge, limiter, borrower, pool, jobs, done, released):
@@ -164,7 +164,7 @@ async def run_sync(sync_fn, *args, thread_name=None, abandon_on_cancel=False, li
             released.result()
             return future.result()
 
-        await _wait_for_worker(reader, bridge)
+        await _wait_for_worker(reader, bridge, wait_scope)
 
     reader.close()
     state.pool.recycle(jobs)

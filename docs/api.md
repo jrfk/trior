@@ -18,7 +18,7 @@ and argument. See [planned APIs](#planned-apis) for known gaps.
 | Cancellation | `CancelScope`, `Cancelled` | `cancel()`, `deadline`, `shield`, `cancel_called`, `cancelled_caught` |
 | Synchronization | `Event`, `Lock`, `Semaphore` | Events support `set()`, `is_set()` and `wait()`. Locks and semaphores support `acquire()`, `acquire_nowait()`, `release()` and async context management. Also available are `Lock.locked()`, `Semaphore.value` and `Semaphore.max_value`. |
 | Capacity | `CapacityLimiter`, `CapacityLimiterStatistics` | [Task and borrower operations](#limiting-concurrency) |
-| Worker callbacks (unreleased) | `from_thread.run_sync()`, `RunFinishedError` | Only from a Trior worker. See [callbacks](#calling-back-into-the-loop). |
+| Worker callbacks (unreleased) | `from_thread.run_sync()`, `from_thread.run()`, `RunFinishedError` | Only from a Trior worker. See [callbacks](#calling-back-into-the-loop). |
 | Worker threads | `to_thread.run_sync()`, `to_thread.current_default_thread_limiter()` | [Worker calls](#calling-a-blocking-function) support `thread_name`, `abandon_on_cancel` and `limiter`. |
 | Memory channels | `open_memory_channel(max_buffer_size)`, `MemorySendChannel`, `MemoryReceiveChannel` | `send()`, `send_nowait()`, `receive()`, `receive_nowait()` and async receive iteration. Both endpoints support `clone()`, `close()`, `aclose()` and context managers. |
 | Checkpoints | `checkpoint()`, `lowlevel.checkpoint()`, `lowlevel.checkpoint_if_cancelled()`, `lowlevel.cancel_shielded_checkpoint()` | The top-level `checkpoint` is a Trior convenience alias. |
@@ -51,7 +51,7 @@ current priorities.
 
 | Area | Missing or partial behavior |
 |---|---|
-| Worker callbacks | `from_thread.run()`, explicit tokens for external threads, `from_thread.check_cancelled()` |
+| Worker callbacks | Explicit tokens for external threads, `from_thread.check_cancelled()` |
 | Timeouts | `move_on_after()`, `move_on_at()`, `fail_after()`, `fail_at()`, `TooSlowError`. Use `CancelScope(deadline=...)` for absolute deadlines today. |
 | Tasks and nurseries | Task name tracking, `lowlevel.current_task()` and startup into a non-ancestor nursery |
 | Synchronization | `Condition`, `StrictFIFOLock` and more statistics APIs |
@@ -183,4 +183,29 @@ trior.run(main)
 By default, callbacks reuse the waiting task. With `abandon_on_cancel=True`,
 a separate watcher runs callbacks from the outset. Do not block the loop. An abandoned worker calling
 back after shutdown gets `RunFinishedError`. Calls outside Trior workers
-raise `RuntimeError`. External thread tokens and async callbacks are pending.
+raise `RuntimeError`. Explicit tokens for external threads are pending.
+
+Use `trior.from_thread.run(async_fn, *args)` for an async function. Pass the
+function itself. The worker waits while the loop continues running other tasks.
+
+```python
+import trior
+
+
+async def read_value(value):
+    await trior.sleep(0)
+    return value
+
+
+def worker():
+    return trior.from_thread.run(read_value, 42)
+
+
+assert trior.run(trior.to_thread.run_sync, worker) == 42
+```
+
+Trior runs the coroutine using a copy of the worker's context.
+The worker receives its result or exception directly. Cancellation can reach
+the callback at a checkpoint even when the worker wait is shielded by default.
+Do not rely on task identity. A worker still holds its capacity token during
+the call. Waiting for another worker on the same exhausted limiter can deadlock.
