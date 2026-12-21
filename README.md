@@ -32,6 +32,7 @@ Standalone forward and reverse lookups are available as async functions under
 
 Blocking I/O functions can run in worker threads with `trior.to_thread.run_sync()`. Workers can [call back into the loop](docs/api.md#calling-back-into-the-loop)
 with `trior.from_thread.run_sync()` or `trior.from_thread.run()` (unreleased).
+[External threads](docs/api.md#external-threads) can use the same calls with an explicit `trio_token`.
 Long-running workers can [check for cancellation](docs/api.md#checking-for-cancellation-in-a-worker)
 with `trior.from_thread.check_cancelled()` (unreleased).
 [Worker thread example](docs/api.md#calling-a-blocking-function)

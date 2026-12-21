@@ -18,7 +18,8 @@ and argument. See [planned APIs](#planned-apis) for known gaps.
 | Cancellation | `CancelScope`, `Cancelled` | `cancel()`, `deadline`, `shield`, `cancel_called`, `cancelled_caught` |
 | Synchronization | `Event`, `Lock`, `Semaphore` | Events support `set()`, `is_set()` and `wait()`. Locks and semaphores support `acquire()`, `acquire_nowait()`, `release()` and async context management. Also available are `Lock.locked()`, `Semaphore.value` and `Semaphore.max_value`. |
 | Capacity | `CapacityLimiter`, `CapacityLimiterStatistics` | [Task and borrower operations](#limiting-concurrency) |
-| Worker callbacks (unreleased) | `from_thread.run_sync()`, `from_thread.run()`, [`from_thread.check_cancelled()`](#checking-for-cancellation-in-a-worker), `RunFinishedError` | Only from a Trior worker. See [callbacks](#calling-back-into-the-loop). |
+| Worker callbacks (unreleased) | `from_thread.run_sync()`, `from_thread.run()`, [`from_thread.check_cancelled()`](#checking-for-cancellation-in-a-worker), `RunFinishedError` | Only workers can check cancellation. See [callbacks](#calling-back-into-the-loop). |
+| External threads (unreleased) | `lowlevel.current_trio_token()`, `lowlevel.TrioToken` | [Explicit `trio_token=`](#external-threads) for both blocking callback APIs |
 | Worker threads | `to_thread.run_sync()`, `to_thread.current_default_thread_limiter()` | [Worker calls](#calling-a-blocking-function) support `thread_name`, `abandon_on_cancel` and `limiter`. |
 | Memory channels | `open_memory_channel(max_buffer_size)`, `MemorySendChannel`, `MemoryReceiveChannel` | `send()`, `send_nowait()`, `receive()`, `receive_nowait()` and async receive iteration. Both endpoints support `clone()`, `close()`, `aclose()` and context managers. |
 | Checkpoints | `checkpoint()`, `lowlevel.checkpoint()`, `lowlevel.checkpoint_if_cancelled()`, `lowlevel.cancel_shielded_checkpoint()` | The top-level `checkpoint` is a Trior convenience alias. |
@@ -51,7 +52,7 @@ current priorities.
 
 | Area | Missing or partial behavior |
 |---|---|
-| Worker callbacks | Explicit tokens for external threads |
+| Worker callbacks | `TrioToken.run_sync_soon()` and idempotent submissions |
 | Timeouts | `move_on_after()`, `move_on_at()`, `fail_after()`, `fail_at()`, `TooSlowError`. Use `CancelScope(deadline=...)` for absolute deadlines today. |
 | Tasks and nurseries | Task name tracking, `lowlevel.current_task()` and startup into a non-ancestor nursery |
 | Synchronization | `Condition`, `StrictFIFOLock` and more statistics APIs |
@@ -183,7 +184,7 @@ trior.run(main)
 By default, callbacks reuse the waiting task. With `abandon_on_cancel=True`,
 a separate watcher runs callbacks from the outset. Do not block the loop. An abandoned worker calling
 back after shutdown gets `RunFinishedError`. Calls outside Trior workers
-raise `RuntimeError`. Explicit tokens for external threads are pending.
+require an [explicit token](#external-threads).
 
 Use `trior.from_thread.run(async_fn, *args)` for an async function. Pass the
 function itself. The worker waits while the loop continues running other tasks.
@@ -209,6 +210,38 @@ The worker receives its result or exception directly. Cancellation can reach
 the callback at a checkpoint even when the worker wait is shielded by default.
 Do not rely on task identity. A worker still holds its capacity token during
 the call. Waiting for another worker on the same exhausted limiter can deadlock.
+
+## External threads
+
+Capture a token inside the run and pass it to a thread you manage.
+Both calls block the submitting thread. Never join that thread on the
+loop while it may be waiting for a callback.
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+import trior
+
+
+async def main(pool):
+    ready = trior.Event()
+    token = trior.lowlevel.current_trio_token()
+    future = pool.submit(trior.from_thread.run_sync, ready.set, trio_token=token)
+    await ready.wait()
+    return future
+
+
+with ThreadPoolExecutor(1) as pool:
+    trior.run(main, pool).result()
+```
+
+Use `trior.from_thread.run(async_fn, *args, trio_token=token)` for async
+callbacks. An explicit token targets the run's private nursery even if
+the caller is a worker. Each callback receives a copy of the caller's
+context. The watcher does not retain the first token caller's application
+context. A token belongs to one run. At shutdown, queued calls that
+have not started can raise `RunFinishedError`, as do calls after exit.
+Running async callbacks receive cancellation at checkpoints. Do not
+rely on the ordering of submissions racing with shutdown.
 
 ## Checking for cancellation in a worker
 

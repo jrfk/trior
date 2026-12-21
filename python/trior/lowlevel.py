@@ -1,5 +1,6 @@
 """Experimental Trio-compatible Unix descriptor readiness API."""
 import operator
+from .from_thread import TrioToken, current_trio_token
 from ._runtime import (
     ClosedResourceError, _runtime, _yield, _PARK, _SHIELDED_CHECKPOINT,
     _checkpoint_if_cancelled, checkpoint,

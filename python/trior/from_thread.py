@@ -1,20 +1,40 @@
-"""Call back into Trior from a to_thread worker."""
+"""Call back into Trior from another thread."""
 
 import contextvars
 import inspect
+import socket
 import sys
 import threading
 import types
 from concurrent.futures import Future
 
 from ._native import check_cancelled as check_cancelled
-from ._runtime import _runtime, _thread_state
+from ._runtime import _loop_thread, _runtime, _thread_state
 
 _worker = threading.local()
 
 
 class RunFinishedError(RuntimeError):
-    """The run that started this worker has exited."""
+    """The target run has exited."""
+
+
+def _restore_loop_context(context):
+    # Preserve application context from the caller but restore loop
+    # state exclusively inside this copy, even when the callback fails.
+    context.run(_runtime.set, _runtime.get())
+    context.run(_thread_state.set, _thread_state.get())
+    sniffio = sys.modules.get("sniffio")
+    if sniffio is not None:
+        var = sniffio.current_async_library_cvar
+        context.run(var.set, var.get(None))
+
+
+def _invoke_sync(context, fn, args, result):
+    value = context.run(fn, *args)
+    if inspect.iscoroutine(value):
+        value.close()
+        raise TypeError("run_sync expected a synchronous function")
+    result.set_result(value)
 
 
 class _Bridge:
@@ -45,22 +65,11 @@ class _Bridge:
         if wait_scope is not None:
             wait_scope._runtime.worker_callback(wait_scope._id, True)
         try:
-            # Preserve application context from the worker but restore loop
-            # state exclusively inside this copy, even when the callback fails.
-            context.run(_runtime.set, _runtime.get())
-            context.run(_thread_state.set, _thread_state.get())
-            sniffio = sys.modules.get("sniffio")
-            if sniffio is not None:
-                var = sniffio.current_async_library_cvar
-                context.run(var.set, var.get(None))
+            _restore_loop_context(context)
             if is_async:
                 await _dispatch_async(context, fn, args, result)
             else:
-                value = context.run(fn, *args)
-                if inspect.iscoroutine(value):
-                    value.close()
-                    raise TypeError("run_sync expected a synchronous function")
-                result.set_result(value)
+                _invoke_sync(context, fn, args, result)
         except BaseException as exc:
             if not result.done():
                 result.set_exception(exc)
@@ -112,11 +121,97 @@ def _current_bridge():
     return bridge
 
 
-def run_sync(fn, *args):
+class TrioToken:
+    """Handle to one run for explicit from_thread calls."""
+
+    def __init__(self, watchers):
+        self._owner = threading.get_ident()
+        self._lock = threading.Lock()
+        self._pending = []
+        self._reader, self._writer = socket.socketpair()
+        try:
+            self._reader.setblocking(False)
+            self._writer.setblocking(False)
+            # The first caller's application context may be short lived.
+            context = contextvars.Context()
+            _restore_loop_context(context)
+            context.run(watchers.start_soon, self._serve, watchers)
+        except BaseException:
+            self._close()
+            raise
+
+    def _call(self, fn, args, is_async):
+        result = Future()
+        request = contextvars.copy_context(), fn, args, result, is_async
+        with self._lock:
+            if self._pending is None:
+                raise RunFinishedError("Trior run has finished")
+            if self._owner == threading.get_ident():
+                raise RuntimeError("cannot block the loop thread")
+            # One byte per batch. The reader takes the entire batch under
+            # this lock before producers can signal the next one.
+            if not self._pending:
+                self._writer.sendall(b"!")
+            self._pending.append(request)
+        return result.result()
+
+    async def _serve(self, watchers):
+        from .lowlevel import wait_readable
+
+        try:
+            while True:
+                await wait_readable(self._reader)
+                with self._lock:
+                    self._reader.recv(1)
+                    batch, self._pending = self._pending, []
+                for context, fn, args, result, is_async in batch:
+                    try:
+                        _restore_loop_context(context)
+                        if is_async:
+                            context.run(watchers.start_soon, _invoke, fn, args, result)
+                        else:
+                            _invoke_sync(context, fn, args, result)
+                    except BaseException as exc:
+                        result.set_exception(exc)
+                del batch, context, fn, args, result
+        finally:
+            self._close()
+
+    def _close(self):
+        with self._lock:
+            pending, self._pending = self._pending, None
+        if pending is not None:
+            self._reader.close()
+            self._writer.close()
+            for request in pending:
+                request[3].set_exception(RunFinishedError("Trior run has finished"))
+
+
+def current_trio_token():
+    """Return the same token throughout this run."""
+    state = _thread_state.get(None)
+    if state is None or not getattr(_loop_thread, "running", False):
+        raise RuntimeError("expected an active Trior run")
+    if state.trio_token is None:
+        state.trio_token = TrioToken(state.watchers)
+    return state.trio_token
+
+
+def _call(token, fn, args, is_async):
+    if token is None:
+        return _current_bridge().call(fn, args, is_async=is_async)
+    if not isinstance(token, TrioToken):
+        raise RuntimeError("expected a TrioToken")
+    if getattr(_loop_thread, "running", False):
+        raise RuntimeError("cannot block a running event loop")
+    return token._call(fn, args, is_async)
+
+
+def run_sync(fn, *args, trio_token=None):
     """Run fn(*args) on the loop thread and block until it returns."""
-    return _current_bridge().call(fn, args, is_async=False)
+    return _call(trio_token, fn, args, False)
 
 
-def run(afn, *args):
-    """Wait in a Trior worker for afn(*args) on its originating loop."""
-    return _current_bridge().call(afn, args, is_async=True)
+def run(afn, *args, trio_token=None):
+    """Wait for afn(*args) on the originating or explicit loop."""
+    return _call(trio_token, afn, args, True)

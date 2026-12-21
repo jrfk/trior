@@ -90,11 +90,12 @@ CPython 3.15 and free-threaded Python remain unverified.
 | open_tcp_listeners | Hostname, numeric IP and wildcard hosts |
 | open_tcp_stream | Hostname or numeric destination, staggered Happy Eyeballs, optional numeric source IP |
 | Blocking worker calls | `to_thread.run_sync`, per-run default limiter, `from_thread.run_sync` and `from_thread.run` callbacks via the worker socket, cooperative `from_thread.check_cancelled` via a native snapshot |
-| Custom DNS resolvers, explicit thread tokens, guest mode, instrumentation | Not implemented |
+| External threads | `lowlevel.current_trio_token()` for blocking sync/async submissions via `from_thread` |
+| Custom DNS resolvers, `TrioToken.run_sync_soon`, guest mode, instrumentation | Not implemented |
 | AnyIO, full upstream suite, production cleanup | Not verified |
 
 Full API parity, full cancellation/exception semantics, FD duplication and
-external close without notification, external-thread callbacks, signals, abnormal exit
+external close without notification, external-thread stress testing, signals, abnormal exit
 cleanup and resource leakage remain open. Treat current implementation as
 experimental. Consult code and add differential tests instead of assuming parity.
 
