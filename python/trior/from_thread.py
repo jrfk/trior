@@ -59,9 +59,9 @@ class _Bridge:
         reader.sendall(b"!")
 
 
-def run_sync(sync_fn, *args):
-    """Run sync_fn(*args) on the loop thread and block until it returns."""
+def run_sync(fn, *args):
+    """Run fn(*args) on the loop thread and block until it returns."""
     bridge = getattr(_worker, "bridge", None)
     if bridge is None or _runtime.get(None) is not None:
         raise RuntimeError("expected a Trior worker thread")
-    return bridge.call(sync_fn, args)
+    return bridge.call(fn, args)

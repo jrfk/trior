@@ -180,7 +180,7 @@ async def main():
 trior.run(main)
 ```
 
-Callbacks run in the waiting task (or its cleanup watcher after abandonment).
-Do not depend on task identity or block the loop. An abandoned worker calling
+By default, callbacks reuse the waiting task. With `abandon_on_cancel=True`,
+a separate watcher runs callbacks from the outset. Do not block the loop. An abandoned worker calling
 back after shutdown gets `RunFinishedError`. Calls outside Trior workers
 raise `RuntimeError`. External thread tokens and async callbacks are pending.
