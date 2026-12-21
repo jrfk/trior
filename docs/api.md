@@ -181,8 +181,8 @@ async def main():
 trior.run(main)
 ```
 
-Synchronous callbacks run in the waiting task (or its cleanup watcher after abandonment).
-Do not depend on task identity or block the loop. An abandoned worker calling
+By default, callbacks reuse the waiting task. With `abandon_on_cancel=True`,
+a separate watcher runs callbacks from the outset. Do not block the loop. An abandoned worker calling
 back after shutdown gets `RunFinishedError`. Calls outside Trior workers
 require an [explicit token](#external-threads).
 
@@ -205,7 +205,7 @@ def worker():
 assert trior.run(trior.to_thread.run_sync, worker) == 42
 ```
 
-Trior runs the coroutine in a child task using a copy of the worker's context.
+Trior runs the coroutine using a copy of the worker's context.
 The worker receives its result or exception directly. Cancellation can reach
 the callback at a checkpoint even when the worker wait is shielded by default.
 Do not rely on task identity. A worker still holds its capacity token during
@@ -237,6 +237,7 @@ with ThreadPoolExecutor(1) as pool:
 Use `trior.from_thread.run(async_fn, *args, trio_token=token)` for async
 callbacks. An explicit token targets the run's private nursery even if
 the caller is a worker. Each callback receives a copy of the caller's
+context. The watcher does not retain the first token caller's application
 context. A token belongs to one run. At shutdown, queued calls that
 have not started can raise `RunFinishedError`, as do calls after exit.
 Running async callbacks receive cancellation at checkpoints. Do not
@@ -264,7 +265,8 @@ async def main(items, handle):
 ```
 
 The default wait for the worker is shielded, but the worker can still see
-caller cancellation. Application shields and deadlines apply. Once the worker receives a cancellation,
+caller cancellation. Application shields and deadlines apply. A cancellation hidden by a shield before a host callback returns does not
+reach the waiting worker. Once the worker receives a cancellation,
 re-enabling a shield does not retract it for that job. With
 `abandon_on_cancel=True`, the worker can still check after its caller
 has stopped waiting. Checks do not interrupt a blocking call or yield to

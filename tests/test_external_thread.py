@@ -1,9 +1,11 @@
 import contextvars
+import gc
 import select
 import subprocess
 import sys
 import textwrap
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -146,3 +148,51 @@ def test_closed_tokens_release_sockets():
     tokens = [trior.run(main) for _ in range(20)]
     for token in tokens:
         assert token._reader.fileno() == token._writer.fileno() == -1
+
+
+def test_token_does_not_pin_first_context(api):
+    class Payload:
+        pass
+
+    marker = contextvars.ContextVar("payload")
+
+    def capture():
+        obj = Payload()
+        reset = marker.set(obj)
+        try:
+            return api.lowlevel.current_trio_token(), weakref.ref(obj)
+        finally:
+            marker.reset(reset)
+
+    async def main():
+        token, ref = capture()
+        await api.lowlevel.checkpoint()
+        gc.collect()
+        assert ref() is None
+        assert token is api.lowlevel.current_trio_token()
+
+    api.run(main)
+
+
+def test_explicit_token_with_copied_context(api):
+    marker = contextvars.ContextVar("tag")
+
+    async def read():
+        await api.lowlevel.checkpoint()
+        return marker.get()
+
+    def worker(token):
+        assert marker.get() == "host"
+        marker.set("worker")
+        assert api.from_thread.run_sync(marker.get, trio_token=token) == "worker"
+        assert api.from_thread.run(read, trio_token=token) == "worker"
+
+    async def main():
+        marker.set("host")
+        token = api.lowlevel.current_trio_token()
+        future = pool.submit(contextvars.copy_context().run, worker, token)
+        await api.to_thread.run_sync(future.result, 5)
+        assert marker.get() == "host"
+
+    with ThreadPoolExecutor(1) as pool:
+        api.run(main)

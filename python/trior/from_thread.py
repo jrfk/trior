@@ -9,7 +9,7 @@ import types
 from concurrent.futures import Future
 
 from ._native import check_cancelled as check_cancelled
-from ._runtime import Cancelled, _runtime, _thread_state, open_nursery
+from ._runtime import _loop_thread, _runtime, _thread_state
 
 _worker = threading.local()
 
@@ -62,10 +62,12 @@ class _Bridge:
 
     async def dispatch(self, reader, wait_scope):
         context, fn, args, result, is_async = self.request
+        if wait_scope is not None:
+            wait_scope._runtime.worker_callback(wait_scope._id, True)
         try:
             _restore_loop_context(context)
             if is_async:
-                await _dispatch_async(context, fn, args, result, wait_scope)
+                await _dispatch_async(context, fn, args, result)
             else:
                 _invoke_sync(context, fn, args, result)
         except BaseException as exc:
@@ -73,6 +75,9 @@ class _Bridge:
                 result.set_exception(exc)
             else:
                 raise
+        finally:
+            if wait_scope is not None:
+                wait_scope._runtime.worker_callback(wait_scope._id, False)
         reader.sendall(b"!")
 
 
@@ -88,23 +93,25 @@ async def _invoke(fn, args, result):
         result.set_result(value)
 
 
-async def _dispatch_async(context, fn, args, result, wait_scope):
-    # Shield the wait for a non-abandonable worker, not its async callback.
-    # Spawn under the copied context so it survives every suspension.
-    shielded = wait_scope is not None and wait_scope.shield
-    if shielded:
-        wait_scope.shield = False
+@types.coroutine
+def _dispatch_async(context, fn, args, result):
+    # Forward scheduler traps in the host task. Each resume, including
+    # cancellation, must enter the worker's context and leave it on yield.
+    coro = _invoke(fn, args, result)
     try:
-        async with open_nursery() as nursery:
-            context.run(nursery.start_soon, _invoke, fn, args, result)
-    except Cancelled:
-        # Nursery exit rechecks outer cancellation after joining the child.
-        # Deliver the child's actual outcome to the waiting worker first.
-        if not result.done():
-            raise
-    finally:
-        if shielded:
-            wait_scope.shield = True
+        trap = context.run(coro.send, None)
+        while True:
+            try:
+                value = yield trap
+            except GeneratorExit:
+                context.run(coro.close)
+                raise
+            except BaseException as exc:
+                trap = context.run(coro.throw, exc)
+            else:
+                trap = context.run(coro.send, value)
+    except StopIteration:
+        return
 
 
 def _current_bridge():
@@ -125,7 +132,10 @@ class TrioToken:
         try:
             self._reader.setblocking(False)
             self._writer.setblocking(False)
-            watchers.start_soon(self._serve, watchers)
+            # The first caller's application context may be short lived.
+            context = contextvars.Context()
+            _restore_loop_context(context)
+            context.run(watchers.start_soon, self._serve, watchers)
         except BaseException:
             self._close()
             raise
@@ -180,7 +190,7 @@ class TrioToken:
 def current_trio_token():
     """Return the same token throughout this run."""
     state = _thread_state.get(None)
-    if state is None:
+    if state is None or not getattr(_loop_thread, "running", False):
         raise RuntimeError("expected an active Trior run")
     if state.trio_token is None:
         state.trio_token = TrioToken(state.watchers)
@@ -192,16 +202,16 @@ def _call(token, fn, args, is_async):
         return _current_bridge().call(fn, args, is_async=is_async)
     if not isinstance(token, TrioToken):
         raise RuntimeError("expected a TrioToken")
-    if _runtime.get(None) is not None:
+    if getattr(_loop_thread, "running", False):
         raise RuntimeError("cannot block a running event loop")
     return token._call(fn, args, is_async)
 
 
-def run_sync(sync_fn, *args, trio_token=None):
-    """Run sync_fn(*args) on the loop thread and block until it returns."""
-    return _call(trio_token, sync_fn, args, False)
+def run_sync(fn, *args, trio_token=None):
+    """Run fn(*args) on the loop thread and block until it returns."""
+    return _call(trio_token, fn, args, False)
 
 
-def run(async_fn, *args, trio_token=None):
-    """Wait for async_fn(*args) on the originating or explicit loop."""
-    return _call(trio_token, async_fn, args, True)
+def run(afn, *args, trio_token=None):
+    """Wait for afn(*args) on the originating or explicit loop."""
+    return _call(trio_token, afn, args, True)

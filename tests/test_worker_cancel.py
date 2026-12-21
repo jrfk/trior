@@ -141,3 +141,30 @@ def test_worker_ignores_cancellation_in_sibling(api):
                 cancel()
 
     api.run(main)
+
+
+def test_cancellation_hidden_before_callback_returns(api):
+    observed = []
+
+    def worker(outer, inner):
+        def change_scopes():
+            outer.cancel()
+            inner.shield = True
+
+        api.from_thread.run_sync(change_scopes)
+        try:
+            api.from_thread.check_cancelled()
+        except api.Cancelled:
+            observed.append("cancelled")
+        else:
+            observed.append("clear")
+
+    async def main():
+        with api.CancelScope() as outer:
+            with api.CancelScope() as inner:
+                await api.to_thread.run_sync(worker, outer, inner)
+            await api.lowlevel.checkpoint()
+        assert outer.cancelled_caught
+
+    api.run(main)
+    assert observed == ["clear"]

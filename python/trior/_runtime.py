@@ -3,11 +3,13 @@
 import contextvars
 import math
 import types
+import threading
 from typing import Protocol, TypeVar
 from collections import deque
 
 from ._native import Runtime, Trap, WaitQueue
 
+_loop_thread = threading.local()
 _runtime = contextvars.ContextVar("rust_trio_runtime")
 _thread_state = contextvars.ContextVar("trior_thread_state")
 _CHECKPOINT = Trap(0)
@@ -558,14 +560,16 @@ async def _run_with_watchers(coro):
 
 
 def run(async_fn, *args):
-    if _runtime.get(None) is not None:
+    if getattr(_loop_thread, "running", False):
         raise RuntimeError("nested run")
     runtime = Runtime()
     token = _runtime.set(runtime)
+    _loop_thread.running = True
     try:
         coro = async_fn(*args)
         if not isinstance(coro, types.CoroutineType):
             raise TypeError("expected an async function")
         return runtime.run(_run_with_watchers(coro), contextvars.copy_context(), Cancelled)
     finally:
+        del _loop_thread.running
         _runtime.reset(token)
